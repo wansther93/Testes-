@@ -1,5 +1,6 @@
 import type { Anime } from '../types';
 import { isAiringToday, isAnimeActiveAndAiringToday } from '../lib/dateUtils';
+import type { ScheduleAnimeItem } from './jikanService';
 
 const STORAGE_KEY_NOTIFICATION_ENABLED = 'wanime_episode_notifications_enabled';
 const STORAGE_KEY_LAST_NOTIFIED = 'wanime_last_notified_date';
@@ -99,7 +100,10 @@ export function setEpisodeNotificationEnabled(enabled: boolean): void {
 /**
  * Verifica os animes que lançam hoje e envia a notificação web discreta do dia
  */
-export function checkAndNotifyTodayEpisodes(userAnimes: Anime[]): {
+export function checkAndNotifyTodayEpisodes(
+  userAnimes: Anime[],
+  scheduleToday?: ScheduleAnimeItem[] | null
+): {
   notified: boolean;
   titles: string[];
 } {
@@ -111,8 +115,8 @@ export function checkAndNotifyTodayEpisodes(userAnimes: Anime[]): {
     return { notified: false, titles: [] };
   }
 
-  // Identifica animes ativos do usuário que lançam hoje
-  const airingToday = userAnimes.filter((a) => isAnimeActiveAndAiringToday(a));
+  // Identifica animes ativos do usuário que lançam hoje (com confirmação da grade oficial)
+  const airingToday = userAnimes.filter((a) => isAnimeActiveAndAiringToday(a, scheduleToday));
 
   if (airingToday.length === 0) {
     return { notified: false, titles: [] };

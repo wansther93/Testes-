@@ -830,9 +830,10 @@ export function getCachedWeeklySchedule(dayPt?: string): ScheduleAnimeItem[] | n
           scheduleCache.set(cacheKey, { data: itemsAll, timestamp: now });
           return itemsAll;
         }
-        const filtered = itemsAll.filter((item: ScheduleAnimeItem) =>
-          item.broadcastDay === dayPt || item.broadcastDay?.startsWith(dayPt) || dayPt.startsWith(item.broadcastDay)
-        );
+        const filtered = itemsAll.filter((item: ScheduleAnimeItem) => {
+          const bDay = (item.broadcastDay || '').trim();
+          return Boolean(bDay) && (bDay === dayPt || bDay.startsWith(dayPt) || dayPt.startsWith(bDay));
+        });
         if (filtered.length > 0) {
           scheduleCache.set(cacheKey, { data: filtered, timestamp: now });
           return filtered;
@@ -848,9 +849,10 @@ export function getCachedWeeklySchedule(dayPt?: string): ScheduleAnimeItem[] | n
       if (!dayPt || dayPt === 'all') {
         return cachedSeasonNow;
       }
-      const filtered = cachedSeasonNow.filter((item: ScheduleAnimeItem) =>
-        item.broadcastDay === dayPt || item.broadcastDay?.startsWith(dayPt) || dayPt.startsWith(item.broadcastDay)
-      );
+      const filtered = cachedSeasonNow.filter((item: ScheduleAnimeItem) => {
+        const bDay = (item.broadcastDay || '').trim();
+        return Boolean(bDay) && (bDay === dayPt || bDay.startsWith(dayPt) || dayPt.startsWith(bDay));
+      });
       if (filtered.length > 0) {
         scheduleCache.set(cacheKey, { data: filtered, timestamp: now });
         return filtered;

@@ -63,6 +63,7 @@ import {
   type ScheduleAnimeItem,
 } from './services/jikanService';
 import { runBackgroundScheduleSync } from './services/multiApiAggregatorService';
+import { hasAnimeConcludedSeason } from './services/scheduleLifecycleService';
 import {
   getAllAnimeNewsWithUserTags,
   getCachedNewsInstant,
@@ -235,7 +236,9 @@ export default function App() {
   // Agenda Oficial de Lançamentos de Hoje (AniList GraphQL -> Jikan v4)
   const [todaySchedule, setTodaySchedule] = useState<ScheduleAnimeItem[]>(() => {
     const today = getTodayBroadcastName();
-    return getCachedWeeklySchedule(today) || [];
+    return (getCachedWeeklySchedule(today) || []).filter(
+      (item) => isAiringToday(item.broadcastDay) && !hasAnimeConcludedSeason(item)
+    );
   });
 
   // Phase 3 Advanced Filters states
@@ -340,10 +343,10 @@ export default function App() {
 
   // Monitora e avisa sobre episódios lançados hoje caso o usuário tenha ativado notificações
   useEffect(() => {
-    if (animes && animes.length > 0) {
-      checkAndNotifyTodayEpisodes(animes);
+    if (animes && animes.length > 0 && todaySchedule.length > 0) {
+      checkAndNotifyTodayEpisodes(animes, todaySchedule);
     }
-  }, [animes]);
+  }, [animes, todaySchedule]);
 
   // Sincronização automatizada em segundo plano da coleção do usuário
   // (prioriza animes ativos e verifica periodicamente obras finalizadas no ciclo de 30 dias via AniList)
@@ -361,22 +364,21 @@ export default function App() {
 
     // 0. Sincronização unificada da Agenda em segundo plano (Em Exibição + Grade Semanal + Próxima Temporada)
     // Evita rajadas duplicadas ao AniList que disparavam HTTP 429.
-    const cachedToday = getCachedWeeklySchedule(today);
-    if (cachedToday && cachedToday.length > 0) {
-      setTodaySchedule(cachedToday);
-    }
+    const cachedToday = (getCachedWeeklySchedule(today) || []).filter(
+      (item) => isAiringToday(item.broadcastDay) && !hasAnimeConcludedSeason(item)
+    );
+    setTodaySchedule(cachedToday);
+
+    const applyScheduleSyncResult = (syncRes?: Awaited<ReturnType<typeof runBackgroundScheduleSync>>) => {
+      if (!syncRes?.success) return;
+      const todayItems = (syncRes.activeWeekly || []).filter(
+        (item) => isAiringToday(item.broadcastDay) && !hasAnimeConcludedSeason(item)
+      );
+      setTodaySchedule(todayItems);
+    };
 
     runBackgroundScheduleSync(false, animesRef.current)
-      .then((syncRes) => {
-        if (syncRes?.activeWeekly && syncRes.activeWeekly.length > 0) {
-          const todayItems = syncRes.activeWeekly.filter(
-            (item) => item.broadcastDay === today || item.broadcastDay?.startsWith(today)
-          );
-          if (todayItems.length > 0) {
-            setTodaySchedule(todayItems);
-          }
-        }
-      })
+      .then(applyScheduleSyncResult)
       .catch(() => {});
 
     // Pré-carregamento silencioso de notícias (mantido intacto)
@@ -393,7 +395,9 @@ export default function App() {
     const newsInterval = setInterval(() => {
       handleFetchNews(false);
       // Mantém a agenda periodicamente sincronizada caso o app fique aberto
-      runBackgroundScheduleSync(false, animesRef.current).catch(() => {});
+      runBackgroundScheduleSync(false, animesRef.current)
+        .then(applyScheduleSyncResult)
+        .catch(() => {});
     }, 1000 * 60 * 4);
 
     return () => {

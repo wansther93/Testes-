@@ -1,6 +1,7 @@
 import { getAnimeWatchMetrics } from '../services/mediaMetricsService';
 import { getCachedWeeklySchedule, type ScheduleAnimeItem } from '../services/jikanService';
 import { getFranchiseRootTitle } from '../services/franchiseService';
+import { hasAnimeConcludedSeason } from '../services/scheduleLifecycleService';
 
 /**
  * Utilitários para detecção de dia de transmissão de animes
@@ -257,27 +258,24 @@ export const isAnimeActiveAndAiringToday = (
     return false;
   }
 
-  // 5. Validação rigorosa com a agenda oficial em tempo real da API (se disponível)
-  // Tenta usar a lista passada como parâmetro ou a grade de hoje armazenada no cache local
-  const effectiveSchedule =
-    Array.isArray(scheduleToday) && scheduleToday.length > 0
-      ? scheduleToday
-      : getCachedWeeklySchedule(getTodayBroadcastName()) || [];
+  // 5. Validação rigorosa com a agenda oficial da API:
+  // Se o chamador passou uma lista explícita (mesmo vazia []), respeita ela como fonte da verdade.
+  // Caso contrário (ex.: cards/modais sem prop), consulta o cache local do dia de hoje.
+  const rawSchedule = Array.isArray(scheduleToday)
+    ? scheduleToday
+    : getCachedWeeklySchedule(getTodayBroadcastName()) || [];
 
-  if (effectiveSchedule.length > 0) {
-    // Se a grade oficial da API de hoje está carregada, o anime PRECISA estar nela
-    // Isso elimina 100% de falsos positivos (ex.: animes antigos e semanas de hiato como One Piece)
-    return matchAnimeWithSchedule(anime, effectiveSchedule);
-  }
+  // Revalida hiato (>14 dias ou indefinido) e encerramento para impedir falsos positivos de cache antigo
+  const effectiveSchedule = rawSchedule.filter(
+    (item) => !hasAnimeConcludedSeason(item)
+  );
 
-  // Se a grade ainda não carregou (primeiros milissegundos de boot),
-  // como proteção extra rejeitamos títulos curtos de catálogo finalizados conhecidos
-  const titleNorm = (anime.title || '').toLowerCase().trim();
-  if (titleNorm === 'another' || titleNorm === 'monster' || titleNorm === 'clannad') {
+  // Sem confirmação na grade oficial ativa de hoje, NÃO dispara aviso nem notificação
+  if (effectiveSchedule.length === 0) {
     return false;
   }
 
-  return true;
+  return matchAnimeWithSchedule(anime, effectiveSchedule);
 };
 
 export interface AirCountdown {
