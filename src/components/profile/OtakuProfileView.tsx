@@ -136,6 +136,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     return currentUserId ? getFollowedUsers(currentUserId) : [];
   });
   const [isTogglingFollow, setIsTogglingFollow] = useState(false);
+  const [followError, setFollowError] = useState<string | null>(null);
   const syncedCloudFollowUidRef = useRef<string | null>(null);
   const [followedProfiles, setFollowedProfiles] = useState<UserProfile[]>([]);
   const [isLoadingFollowed, setIsLoadingFollowed] = useState(false);
@@ -475,12 +476,18 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     if (!currentUserId || !targetUserIdOrNick) return;
     const target = targetUserIdOrNick.trim().toLowerCase().replace(/^@/, '');
     const isCurrentlyFollowing = followingList.includes(target);
-    if (isCurrentlyFollowing) {
-      const updated = await unfollowUser(currentUserId, target);
-      setFollowingList(updated);
-    } else {
-      const updated = await followUser(currentUserId, target);
-      setFollowingList(updated);
+    setFollowError(null);
+    try {
+      if (isCurrentlyFollowing) {
+        const updated = await unfollowUser(currentUserId, target);
+        setFollowingList(updated);
+      } else {
+        const updated = await followUser(currentUserId, target);
+        setFollowingList(updated);
+      }
+    } catch (err: any) {
+      setFollowError(err?.message || 'Não foi possível atualizar quem você segue agora.');
+      setTimeout(() => setFollowError(null), 4500);
     }
   };
 
@@ -658,6 +665,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     if (!primaryTarget) return;
 
     setIsTogglingFollow(true);
+    setFollowError(null);
     try {
       if (isFollowingCurrent) {
         let updated = followingList;
@@ -672,6 +680,9 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
         const updated = await followUser(activeUid, primaryTarget);
         setFollowingList(updated);
       }
+    } catch (err: any) {
+      setFollowError(err?.message || 'Não foi possível atualizar quem você segue agora.');
+      setTimeout(() => setFollowError(null), 4500);
     } finally {
       setIsTogglingFollow(false);
     }
@@ -1026,6 +1037,16 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
               {copiedLink && (
                 <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-emerald-500 text-slate-950 font-black text-xs shadow-2xl animate-in fade-in">
                   Link copiado com sucesso!
+                </div>
+              )}
+
+              {/* Aviso de erro ao seguir/deixar de seguir */}
+              {followError && (
+                <div
+                  role="alert"
+                  className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-xl bg-rose-950/95 border border-rose-500/40 text-rose-200 font-semibold text-xs shadow-2xl backdrop-blur-md text-center animate-in fade-in"
+                >
+                  {followError}
                 </div>
               )}
             </div>

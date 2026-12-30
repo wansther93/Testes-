@@ -614,9 +614,6 @@ export const saveUserProfile = async (
     }
   }
 
-  // Salva no cache local imediatamente (sem expor email)
-  localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${userId}`, JSON.stringify(updated));
-
   // Sanitiza payload para o Firestore: NUNCA grava email no perfil público e remove cópia legada se existir
   const firestorePayload: Record<string, any> = {
     userId,
@@ -655,7 +652,6 @@ export const saveUserProfile = async (
       firestorePayload.customAvatarUrl = await compressBase64Image(firestorePayload.customAvatarUrl, 180, 180, 0.55, 40_000);
       updated.customAvatarUrl = firestorePayload.customAvatarUrl;
     }
-    localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${userId}`, JSON.stringify(updated));
   }
 
   const path = `user_profiles/${userId}`;
@@ -664,16 +660,30 @@ export const saveUserProfile = async (
     const batch = writeBatch(db);
     batch.set(docRef, firestorePayload, { merge: true });
 
-    // Reserva atômica de @nick e liberação do nick anterior na mesma operação
-    if (finalNickClean && finalNickClean.length >= 2) {
+    // Só toca no índice usernames/{nick} quando o @nick mudou ou foi enviado explicitamente
+    const nickChanged = finalNickClean !== previousNickClean;
+    const shouldTouchUsernameIndex = Boolean(
+      finalNickClean && finalNickClean.length >= 2 && (nickChanged || profileData.publicUsername !== undefined)
+    );
+
+    if (shouldTouchUsernameIndex) {
       const isReservedNick = finalNickClean === 'lanskyy' || finalNickClean === 'lansky';
       if (!isReservedNick || isDevAdmin) {
         const newNickRef = doc(db, 'usernames', finalNickClean);
-        batch.set(newNickRef, { userId, updatedAt: updated.updatedAt });
+        if (nickChanged) {
+          batch.set(newNickRef, { userId, updatedAt: updated.updatedAt });
+        } else {
+          // Se o nick não mudou, só cria/atualiza o índice se não pertencer a outra conta
+          const existingNickSnap = await getDoc(newNickRef).catch(() => null);
+          const ownerId = existingNickSnap?.exists() ? existingNickSnap.data()?.userId : null;
+          if (!ownerId || ownerId === userId || isDevAdmin) {
+            batch.set(newNickRef, { userId, updatedAt: updated.updatedAt });
+          }
+        }
       }
     }
 
-    if (previousNickClean && previousNickClean !== finalNickClean && previousNickClean.length >= 2) {
+    if (nickChanged && previousNickClean && previousNickClean.length >= 2) {
       const oldNickRef = doc(db, 'usernames', previousNickClean);
       const oldNickSnap = await getDoc(oldNickRef).catch(() => null);
       if (oldNickSnap?.exists() && oldNickSnap.data()?.userId === userId) {
@@ -686,6 +696,11 @@ export const saveUserProfile = async (
     console.error('Erro ao persistir perfil no Firestore:', error);
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+
+  // Só atualiza o cache local após confirmação real do Firestore (evita estado fantasma)
+  try {
+    localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${userId}`, JSON.stringify(updated));
+  } catch {}
 
   return updated;
 };
@@ -707,6 +722,51 @@ export const getFollowedUsers = (userId: string): string[] => {
 };
 
 /**
+ * Grava a lista de seguidos diretamente no documento user_profiles/{userId}
+ * (sem regravar @nick nem recomprimir avatar/banner) e propaga erro real se falhar.
+ */
+const persistFollowingList = async (currentUserId: string, updated: string[]): Promise<void> => {
+  if (!auth.currentUser) {
+    throw new Error('Faça login para seguir outros usuários.');
+  }
+  if (!db) {
+    throw new Error('Banco de dados indisponível no momento.');
+  }
+  if (updated.length > 1000) {
+    throw new Error('Limite máximo de 1.000 contas seguidas atingido.');
+  }
+
+  const nowIso = new Date().toISOString();
+  try {
+    await setDoc(
+      doc(db, 'user_profiles', currentUserId),
+      {
+        userId: currentUserId,
+        following: updated,
+        updatedAt: nowIso,
+        email: deleteField(),
+      },
+      { merge: true }
+    );
+  } catch (e) {
+    console.error('Erro ao persistir lista de seguidos no Firestore:', e);
+    throw new Error('Não foi possível atualizar quem você segue agora. Verifique sua conexão e tente novamente.');
+  }
+
+  // Atualiza caches locais somente após confirmação do Firestore
+  try {
+    localStorage.setItem(`${LOCAL_FOLLOWING_KEY_PREFIX}${currentUserId}`, JSON.stringify(updated));
+    const rawProfile = localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${currentUserId}`);
+    if (rawProfile) {
+      const parsed = JSON.parse(rawProfile);
+      parsed.following = updated;
+      parsed.updatedAt = nowIso;
+      localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${currentUserId}`, JSON.stringify(parsed));
+    }
+  } catch {}
+};
+
+/**
  * Segue um usuário
  */
 export const followUser = async (currentUserId: string, targetUserIdOrNick: string): Promise<string[]> => {
@@ -715,13 +775,7 @@ export const followUser = async (currentUserId: string, targetUserIdOrNick: stri
   const current = getFollowedUsers(currentUserId);
   if (!current.includes(cleanTarget)) {
     const updated = [...current, cleanTarget];
-    localStorage.setItem(`${LOCAL_FOLLOWING_KEY_PREFIX}${currentUserId}`, JSON.stringify(updated));
-    // Persiste no perfil
-    try {
-      await saveUserProfile(currentUserId, { following: updated });
-    } catch (e) {
-      console.warn('Erro ao persistir follow no Firestore:', e);
-    }
+    await persistFollowingList(currentUserId, updated);
     return updated;
   }
   return current;
@@ -735,12 +789,7 @@ export const unfollowUser = async (currentUserId: string, targetUserIdOrNick: st
   const cleanTarget = targetUserIdOrNick.trim().toLowerCase().replace(/^@/, '');
   const current = getFollowedUsers(currentUserId);
   const updated = current.filter((id) => id !== cleanTarget);
-  localStorage.setItem(`${LOCAL_FOLLOWING_KEY_PREFIX}${currentUserId}`, JSON.stringify(updated));
-  try {
-    await saveUserProfile(currentUserId, { following: updated });
-  } catch (e) {
-    console.warn('Erro ao persistir unfollow no Firestore:', e);
-  }
+  await persistFollowingList(currentUserId, updated);
   return updated;
 };
 

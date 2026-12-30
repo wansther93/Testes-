@@ -1,10 +1,17 @@
 // Service Worker para WAnime List - Suporte Offline Completo (PWA)
-const CACHE_NAME = 'wanime-cache-v1';
+const CACHE_NAME = 'wanime-cache-v2';
 
 const STATIC_ASSETS = [
   '/',
   '/index.html',
-  '/manifest.json'
+  '/manifest.json',
+  '/favicon-32x32.png',
+  '/icon.png',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-maskable-192.png',
+  '/icon-maskable-512.png',
+  '/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {
