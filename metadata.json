@@ -1,0 +1,8 @@
+{
+  "name": "WanimeList",
+  "description": "Gerencie sua lista de animes, acompanhe a agenda semanal viva, notícias, reviews da comunidade, músicas, personagens e conquistas Otaku no WanimeList.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

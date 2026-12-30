@@ -1,0 +1,294 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Rede de segurança global: nega tudo por padrão
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isDevAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'lanskyy93@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isDocOwner(docData) {
+      return isSignedIn() && (
+        docData.userId == request.auth.uid ||
+        (isVerifiedUser() && docData.userId == request.auth.token.email) ||
+        isDevAdmin()
+      );
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalNumber(data, field) {
+      return !(field in data) || data[field] == null || data[field] is number;
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) || data[field] == null || (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    function isValidAdminData(data) {
+      return data.keys().hasAll(['role']) &&
+        data.keys().hasOnly(['role', 'claimedAt']) &&
+        data.role is string && data.role.size() <= 32 &&
+        isValidOptionalString(data, 'claimedAt', 64);
+    }
+
+    function isAllowedProfileKeys(keys) {
+      return keys.hasOnly([
+        'userId',
+        'customAvatarUrl',
+        'customBannerUrl',
+        'isPublicList',
+        'publicUsername',
+        'publicUsernameLower',
+        'publicBio',
+        'honoraryTitle',
+        'email',
+        'isDeveloperAdmin',
+        'usernameLastChangedAt',
+        'featuredBadges',
+        'favoriteAnimeIds',
+        'top5AnimeIds',
+        'following',
+        'followersCount',
+        'updatedAt',
+        'cardTheme',
+        'archetype',
+        'honorPillars',
+        'quote'
+      ]);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['userId']) &&
+        data.userId is string && data.userId == userId &&
+        !('email' in data) &&
+        isValidOptionalString(data, 'customAvatarUrl', 350000) &&
+        isValidOptionalString(data, 'customBannerUrl', 550000) &&
+        isValidOptionalBool(data, 'isPublicList') &&
+        isValidOptionalString(data, 'publicUsername', 80) &&
+        isValidOptionalString(data, 'publicUsernameLower', 80) &&
+        isValidOptionalString(data, 'publicBio', 1000) &&
+        isValidOptionalString(data, 'honoraryTitle', 120) &&
+        isValidOptionalBool(data, 'isDeveloperAdmin') &&
+        (!('isDeveloperAdmin' in data) || data.isDeveloperAdmin == false || isDevAdmin()) &&
+        isValidOptionalString(data, 'usernameLastChangedAt', 64) &&
+        isValidOptionalList(data, 'featuredBadges', 20) &&
+        isValidOptionalList(data, 'favoriteAnimeIds', 20) &&
+        isValidOptionalList(data, 'top5AnimeIds', 20) &&
+        isValidOptionalList(data, 'following', 1000) &&
+        isValidOptionalNumber(data, 'followersCount') &&
+        isValidOptionalString(data, 'updatedAt', 64) &&
+        isValidOptionalString(data, 'cardTheme', 64) &&
+        isValidOptionalString(data, 'archetype', 64) &&
+        isValidOptionalList(data, 'honorPillars', 20) &&
+        isValidOptionalString(data, 'quote', 500);
+    }
+
+    function isValidUsernameDoc(data) {
+      return data.keys().hasAll(['userId']) &&
+        data.keys().hasOnly(['userId', 'updatedAt']) &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+        isValidOptionalString(data, 'updatedAt', 64);
+    }
+
+    function isOnlyOwnLikeToggle(oldList, newList) {
+      return (
+        (!(request.auth.uid in oldList) &&
+          (request.auth.uid in newList) &&
+          newList.size() == oldList.size() + 1 &&
+          newList.hasAll(oldList)) ||
+        ((request.auth.uid in oldList) &&
+          !(request.auth.uid in newList) &&
+          newList.size() + 1 == oldList.size() &&
+          oldList.hasAll(newList))
+      );
+    }
+
+    function isValidReviewLikeUpdate(existingData, incomingData) {
+      return incomingData.diff(existingData).affectedKeys().hasOnly(['likesCount', 'likedBy']) &&
+        incomingData.likedBy is list &&
+        incomingData.likedBy.size() <= 1000 &&
+        incomingData.likesCount is number &&
+        incomingData.likesCount == incomingData.likedBy.size() &&
+        isOnlyOwnLikeToggle(
+          ('likedBy' in existingData && existingData.likedBy is list) ? existingData.likedBy : [],
+          incomingData.likedBy
+        );
+    }
+
+    function isValidAnime(data) {
+      return data.keys().hasAll(['userId', 'title', 'currentEpisode', 'status']) &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+        data.currentEpisode is number && data.currentEpisode >= 0 &&
+        data.status is string && data.status in [
+          'watching',
+          'waiting_new_episodes',
+          'plan_to_watch',
+          'completed',
+          'paused',
+          'dropped',
+          'cancelled'
+        ] &&
+        isValidOptionalString(data, 'japaneseTitle', 300) &&
+        isValidOptionalString(data, 'originalTitle', 300) &&
+        isValidOptionalString(data, 'coverUrl', 500000) &&
+        isValidOptionalString(data, 'bannerUrl', 500000) &&
+        isValidOptionalString(data, 'synopsis', 10000) &&
+        isValidOptionalList(data, 'genres', 50) &&
+        isValidOptionalString(data, 'studio', 200) &&
+        isValidOptionalString(data, 'format', 100) &&
+        isValidOptionalString(data, 'source', 100) &&
+        isValidOptionalNumber(data, 'releaseYear') &&
+        isValidOptionalString(data, 'trailerUrl', 1000) &&
+        isValidOptionalNumber(data, 'season') &&
+        isValidOptionalString(data, 'currentSeasonName', 300) &&
+        isValidOptionalList(data, 'seasons', 200) &&
+        isValidOptionalNumber(data, 'totalEpisodes') &&
+        isValidOptionalString(data, 'notes', 5000) &&
+        isValidOptionalNumber(data, 'rating') &&
+        isValidOptionalString(data, 'broadcastDay', 64) &&
+        isValidOptionalString(data, 'structureMode', 32) &&
+        isValidOptionalNumber(data, 'mal_id') &&
+        isValidOptionalList(data, 'franchiseIds', 500) &&
+        isValidOptionalString(data, 'franchiseTitle', 300) &&
+        isValidOptionalList(data, 'excludedFranchiseItems', 500) &&
+        isValidOptionalNumber(data, 'latestAiredEpisode') &&
+        isValidOptionalString(data, 'airingStatus', 100) &&
+        isValidOptionalList(data, 'history', 50) &&
+        isValidOptionalString(data, 'lastSyncTimestamp', 64) &&
+        isValidOptionalString(data, 'createdAt', 64) &&
+        isValidOptionalString(data, 'updatedAt', 64);
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['userId', 'userDisplayName', 'animeId', 'animeTitle', 'rating', 'content']) &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+        data.userDisplayName is string && data.userDisplayName.size() > 0 && data.userDisplayName.size() <= 120 &&
+        data.animeId is string && data.animeId.size() > 0 && data.animeId.size() <= 128 &&
+        data.animeTitle is string && data.animeTitle.size() > 0 && data.animeTitle.size() <= 300 &&
+        data.rating is number && data.rating >= 0 && data.rating <= 10 &&
+        data.content is string && data.content.size() > 0 && data.content.size() <= 10000 &&
+        isValidOptionalString(data, 'userNick', 80) &&
+        isValidOptionalString(data, 'userAvatarUrl', 350000) &&
+        isValidOptionalString(data, 'animeCoverUrl', 500000) &&
+        isValidOptionalBool(data, 'hasSpoilers') &&
+        isValidOptionalNumber(data, 'likesCount') &&
+        isValidOptionalList(data, 'likedBy', 1000) &&
+        isValidOptionalString(data, 'source', 32);
+    }
+
+    // Coleção de teste para validação de conectividade no boot
+    match /test/{testId} {
+      allow get: if isValidId(testId);
+      allow list, write: if isDevAdmin();
+    }
+
+    // Coleção protegida de administradores (bloqueia escalonamento de privilégios)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isSignedIn() && (request.auth.uid == adminId || isDevAdmin());
+      allow list: if isDevAdmin();
+      allow create, update: if isValidId(adminId) && isDevAdmin() && isValidAdminData(request.resource.data);
+      allow delete: if isValidId(adminId) && isDevAdmin();
+    }
+
+    // Coleção de animes: leitura pública para listas compartilhadas, escrita restrita ao dono ou admin
+    match /animes/{animeId} {
+      allow get: if isValidId(animeId);
+      allow list: if true;
+      allow create: if isValidId(animeId) && isSignedIn() &&
+        isValidAnime(request.resource.data) &&
+        (
+          request.resource.data.userId == request.auth.uid ||
+          (isVerifiedUser() && request.resource.data.userId == request.auth.token.email) ||
+          isDevAdmin()
+        );
+      allow update: if isValidId(animeId) && isSignedIn() &&
+        isValidAnime(request.resource.data) &&
+        (
+          (
+            isDocOwner(resource.data) &&
+            request.resource.data.userId == resource.data.userId
+          ) ||
+          isDevAdmin()
+        );
+      allow delete: if isValidId(animeId) && isDocOwner(resource.data);
+    }
+
+    // Coleção de perfis de usuário: leitura necessária para perfis/busca/links compartilhados, escrita restrita ao titular ou admin
+    match /user_profiles/{userId} {
+      allow get, list: if true;
+      allow create: if isValidId(userId) && isSignedIn() &&
+        isValidUserProfile(request.resource.data, userId) &&
+        isAllowedProfileKeys(request.resource.data.keys()) &&
+        (request.auth.uid == userId || isDevAdmin());
+      allow update: if isValidId(userId) && isSignedIn() &&
+        isValidUserProfile(request.resource.data, userId) &&
+        isAllowedProfileKeys(request.resource.data.diff(resource.data).affectedKeys()) &&
+        (!('userId' in resource.data) || request.resource.data.userId == resource.data.userId) &&
+        (request.auth.uid == userId || isDevAdmin());
+      allow delete: if isValidId(userId) && isSignedIn() &&
+        (request.auth.uid == userId || isDevAdmin());
+    }
+
+    // Índice único de nicknames: leitura pontual por ID, escrita restrita ao dono do nick
+    match /usernames/{nick} {
+      allow get: if isValidId(nick);
+      allow list: if false;
+      allow create: if isValidId(nick) && isSignedIn() &&
+        isValidUsernameDoc(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isDevAdmin()) &&
+        (!(nick == 'lanskyy' || nick == 'lansky') || isDevAdmin());
+      allow update: if isValidId(nick) && isSignedIn() &&
+        isValidUsernameDoc(request.resource.data) &&
+        (resource.data.userId == request.auth.uid || isDevAdmin()) &&
+        (request.resource.data.userId == resource.data.userId || isDevAdmin());
+      allow delete: if isValidId(nick) && isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isDevAdmin());
+    }
+
+    // Coleção de avaliações e reviews comunitárias
+    match /anime_reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if isValidId(reviewId) && isSignedIn() &&
+        isValidReview(request.resource.data) &&
+        (request.resource.data.userId == request.auth.uid || isDevAdmin());
+      allow update: if isValidId(reviewId) && isSignedIn() &&
+        isValidReview(request.resource.data) &&
+        (
+          (
+            isDocOwner(resource.data) &&
+            request.resource.data.userId == resource.data.userId
+          ) ||
+          isValidReviewLikeUpdate(resource.data, request.resource.data) ||
+          isDevAdmin()
+        );
+      allow delete: if isValidId(reviewId) && isDocOwner(resource.data);
+    }
+  }
+}
