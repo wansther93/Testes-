@@ -1,40 +1,31 @@
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import {
   Crown,
-  Edit3,
   Share2,
   Tv,
   Film,
   Clock,
   Star,
-  CheckCircle2,
-  BarChart2,
-  Award,
   ChevronRight,
-  ChevronDown,
-  ChevronUp,
   Plus,
   MessageSquare,
   Users,
   Swords,
   Search,
-  Camera,
   Heart,
-  ExternalLink,
   ShieldCheck,
   Flame,
   UserPlus,
   UserCheck,
   ArrowRight,
+  ArrowLeft,
   Info,
   Trash2,
   RefreshCw,
   Feather,
-  Eye,
-  EyeOff,
   AlertTriangle,
   X,
-  Compass,
+  Grid3x3,
 } from 'lucide-react';
 import { STATUS_CONFIG, type Anime, type AnimeStatus } from '../../types';
 import type { UserProfile } from '../../services/profileService';
@@ -68,6 +59,8 @@ import {
   type CommunityReview,
   deleteCommunityReview,
   getRecentReviews,
+  getUserReviews,
+  getReviewsByUserIds,
   toggleReviewLike,
   translateReviewOnDemand,
   getCachedReviewTranslation,
@@ -121,8 +114,8 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   onOpenEditProfile,
   onOpenSocialCard,
 }) => {
-  // Aba Superior: 'profile' (Meu Perfil) | 'feed' (Feed da Comunidade) | 'friends' (Amigos & Conexões)
-  const [activeMainTab, setActiveMainTab] = useState<'profile' | 'feed' | 'friends'>('profile');
+  // Aba interna estilo Instagram: 'reviews' (Grade 3x3) | 'collection' (Top 5 & Coleção) | 'feed' (Feed Geral & Amigos) | 'friends' (Amigos & Busca)
+  const [profileSectionTab, setProfileSectionTab] = useState<'reviews' | 'collection' | 'feed' | 'friends'>('reviews');
 
   // Estado de Visita a Perfil de Amigo / Terceiro
   const [visitedProfile, setVisitedProfile] = useState<UserProfile | null>(null);
@@ -157,15 +150,21 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [selectedCollectionAnime, setSelectedCollectionAnime] = useState<Anime | null>(null);
 
-  // Feed & Resenhas (WAnime + AniList + MAL)
+  // Resenhas reais salvas do perfil em exibição (sem corte de 20 itens!)
+  const [profileUserReviews, setProfileUserReviews] = useState<CommunityReview[]>([]);
+  const [isLoadingProfileReviews, setIsLoadingProfileReviews] = useState(false);
+
+  // Feed & Resenhas (WAnime + AniList + MAL + filtro de Amigos)
   const [currentReviews, setCurrentReviews] = useState<CommunityReview[]>(reviews);
-  const [feedMode, setFeedMode] = useState<'all' | 'mine'>('all');
+  const [feedSubFilter, setFeedSubFilter] = useState<'general' | 'friends'>('general');
+  const [selectedFriendUid, setSelectedFriendUid] = useState<string | null>(null);
+  const [friendsFeedReviews, setFriendsFeedReviews] = useState<CommunityReview[]>([]);
+  const [isLoadingFriendsFeed, setIsLoadingFriendsFeed] = useState(false);
   const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
   const [reviewToDelete, setReviewToDelete] = useState<CommunityReview | null>(null);
   const [isDeletingReview, setIsDeletingReview] = useState(false);
   const [selectedFullReview, setSelectedFullReview] = useState<CommunityReview | null>(null);
   const [revealedSpoilers, setRevealedSpoilers] = useState<Record<string, boolean>>({});
-  const [expandedReviews, setExpandedReviews] = useState<Record<string, boolean>>({});
   const [likedReviews, setLikedReviews] = useState<Record<string, boolean>>({});
   const [reviewLikesCount, setReviewLikesCount] = useState<Record<string, number>>({});
   const [likingReviewIds, setLikingReviewIds] = useState<Set<string>>(new Set());
@@ -217,26 +216,23 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     [effectiveUserId, effectiveUsername]
   );
 
-  const myReviewsCount = useMemo(() => {
-    return currentReviews.filter(checkIsMyReview).length;
-  }, [currentReviews, checkIsMyReview]);
-
   const displayedFeedReviews = useMemo(() => {
-    if (feedMode === 'mine') {
-      return currentReviews.filter(checkIsMyReview);
-    }
-    return currentReviews;
-  }, [currentReviews, feedMode, checkIsMyReview]);
+    return feedSubFilter === 'friends' ? friendsFeedReviews : currentReviews;
+  }, [feedSubFilter, friendsFeedReviews, currentReviews]);
 
   const handleConfirmDeleteReview = async () => {
     if (!reviewToDelete) return;
     setDeleteReviewError(null);
     setIsDeletingReview(true);
     try {
-      await deleteCommunityReview(reviewToDelete.id);
-      setCurrentReviews((prev) => prev.filter((r) => r.id !== reviewToDelete.id));
+      const deletedId = reviewToDelete.id;
+      await deleteCommunityReview(deletedId);
+      setCurrentReviews((prev) => prev.filter((r) => r.id !== deletedId));
+      setProfileUserReviews((prev) => prev.filter((r) => r.id !== deletedId));
+      setFriendsFeedReviews((prev) => prev.filter((r) => r.id !== deletedId));
+      setSelectedFullReview((prev) => (prev?.id === deletedId ? null : prev));
       if (onReviewDeleted) {
-        onReviewDeleted(reviewToDelete.id);
+        onReviewDeleted(deletedId);
       }
       setReviewToDelete(null);
     } catch (err: any) {
@@ -247,14 +243,42 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     }
   };
 
+  const loadFriendsFeedReviews = useCallback(async (targetFriendUid: string | null) => {
+    setFeedError(null);
+    setIsLoadingFriendsFeed(true);
+    try {
+      if (targetFriendUid) {
+        const list = await getUserReviews(targetFriendUid);
+        setFriendsFeedReviews(list);
+      } else {
+        const uids = followedProfiles.map((p) => p.userId).filter(Boolean);
+        if (uids.length === 0) {
+          setFriendsFeedReviews([]);
+        } else {
+          const list = await getReviewsByUserIds(uids);
+          setFriendsFeedReviews(list);
+        }
+      }
+    } catch (err: any) {
+      console.warn('Erro ao carregar resenhas dos amigos:', err);
+      setFeedError('Não foi possível carregar as resenhas dos seus amigos agora.');
+    } finally {
+      setIsLoadingFriendsFeed(false);
+    }
+  }, [followedProfiles]);
+
   const handleRefreshFeed = async () => {
     setFeedError(null);
     setIsRefreshingFeed(true);
     try {
-      const fresh = await getRecentReviews(undefined, true);
-      setCurrentReviews(fresh);
-      setLikedReviews({});
-      setReviewLikesCount({});
+      if (feedSubFilter === 'friends') {
+        await loadFriendsFeedReviews(selectedFriendUid);
+      } else {
+        const fresh = await getRecentReviews(undefined, true);
+        setCurrentReviews(fresh);
+        setLikedReviews({});
+        setReviewLikesCount({});
+      }
     } catch (err: any) {
       console.warn('Erro ao atualizar feed:', err);
       setFeedError('Não foi possível atualizar as resenhas agora. Tente novamente.');
@@ -285,10 +309,6 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     setRevealedSpoilers((prev) => ({ ...prev, [reviewId]: !prev[reviewId] }));
   };
 
-  const toggleExpandReview = (reviewId: string) => {
-    setExpandedReviews((prev) => ({ ...prev, [reviewId]: !prev[reviewId] }));
-  };
-
   // Dispara tradução sob demanda apenas para resenhas externas (AniList/MAL) que ficam visíveis
   const requestReviewTranslation = useCallback((rev: CommunityReview) => {
     if (rev.source !== 'anilist' && rev.source !== 'mal') return;
@@ -315,7 +335,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   }, [translatedContents, translatingIds]);
 
   useEffect(() => {
-    if (activeMainTab !== 'feed') return;
+    if (profileSectionTab !== 'feed') return;
     const externalReviews = displayedFeedReviews.filter(
       (r) => r.source === 'anilist' || r.source === 'mal'
     );
@@ -349,7 +369,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     });
 
     return () => observer.disconnect();
-  }, [activeMainTab, displayedFeedReviews, requestReviewTranslation, translatedContents]);
+  }, [profileSectionTab, displayedFeedReviews, requestReviewTranslation, translatedContents]);
 
   useEffect(() => {
     if (selectedFullReview && (selectedFullReview.source === 'anilist' || selectedFullReview.source === 'mal')) {
@@ -389,6 +409,20 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
             : item
         )
       );
+      setProfileUserReviews((prev) =>
+        prev.map((item) =>
+          item.id === rev.id
+            ? { ...item, likesCount: res.likesCount, likedBy: res.likedBy }
+            : item
+        )
+      );
+      setFriendsFeedReviews((prev) =>
+        prev.map((item) =>
+          item.id === rev.id
+            ? { ...item, likesCount: res.likesCount, likedBy: res.likedBy }
+            : item
+        )
+      );
       setSelectedFullReview((prev) =>
         prev && prev.id === rev.id
           ? { ...prev, likesCount: res.likesCount, likedBy: res.likedBy }
@@ -418,9 +452,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     setSelectedCollectionAnime(targetAnime);
   }, []);
 
-  // Coleção Completa Expansível (minimizar/maximizar) e Filtro por Nome
-  const [isCollectionExpanded, setIsCollectionExpanded] = useState(false);
-  const collectionTopRef = useRef<HTMLDivElement>(null);
+  // Filtro por nome na aba Coleção
   const [collectionSearch, setCollectionSearch] = useState('');
 
   // Carrega lista de perfis seguidos
@@ -465,11 +497,13 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   }, []);
 
   useEffect(() => {
-    if (activeMainTab === 'friends') {
+    if (profileSectionTab === 'friends' || profileSectionTab === 'feed') {
       loadFollowedProfiles();
-      loadFollowerProfilesList();
+      if (profileSectionTab === 'friends') {
+        loadFollowerProfilesList();
+      }
     }
-  }, [activeMainTab, loadFollowedProfiles, loadFollowerProfilesList]);
+  }, [profileSectionTab, loadFollowedProfiles, loadFollowerProfilesList]);
 
   // Seguir ou deixar de seguir a partir de qualquer card de amigo/seguidor
   const handleToggleFollowUser = async (targetUserIdOrNick: string) => {
@@ -497,16 +531,44 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   const currentDisplayedAnimes = visitedProfile ? visitedAnimes : animes;
   const effectiveIsOwner = isOwner && !isVisiting;
 
+  // Carrega TODAS as resenhas salvas no Firestore para o perfil em exibição (sem limite de 20)
+  const displayedUserUid = visitedProfile?.userId || effectiveUserId || '';
+  useEffect(() => {
+    if (!displayedUserUid) {
+      setProfileUserReviews([]);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingProfileReviews(true);
+    getUserReviews(displayedUserUid)
+      .then((list) => {
+        if (!cancelled) setProfileUserReviews(list);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingProfileReviews(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [displayedUserUid]);
+
+  // Quando o usuário entra em Feed → Amigos ou troca o amigo selecionado, busca resenhas reais no Firestore
+  useEffect(() => {
+    if (profileSectionTab === 'feed' && feedSubFilter === 'friends') {
+      loadFriendsFeedReviews(selectedFriendUid);
+    }
+  }, [profileSectionTab, feedSubFilter, selectedFriendUid, loadFriendsFeedReviews]);
+
   const displayedBio =
     currentDisplayedProfile?.publicBio ||
     'Animes, boas histórias e grandes emoções. Esse é o meu mundo.';
   const bioBoxRef = useRef<HTMLDivElement>(null);
   const [bioSizeTier, setBioSizeTier] = useState(0);
 
-  // Reinicia medição da bio ao trocar de perfil, texto ou aba
+  // Reinicia medição da bio ao trocar de perfil ou texto
   useLayoutEffect(() => {
     setBioSizeTier(0);
-  }, [displayedBio, activeMainTab, visitedProfile?.userId]);
+  }, [displayedBio, visitedProfile?.userId]);
 
   // Reajusta ao redimensionar largura do container
   useEffect(() => {
@@ -521,12 +583,12 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [activeMainTab]);
+  }, []);
 
-  // Diminui suavemente a fonte da bio até caber integralmente na altura fixa sem corte nem rolagem
+  // Diminui suavemente a fonte da bio até caber integralmente sem corte nem rolagem
   useLayoutEffect(() => {
     const el = bioBoxRef.current;
-    if (!el || activeMainTab !== 'profile') return;
+    if (!el) return;
     if (
       el.clientHeight > 0 &&
       el.scrollHeight > el.clientHeight + 1 &&
@@ -534,19 +596,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     ) {
       setBioSizeTier((prev) => prev + 1);
     }
-  }, [bioSizeTier, displayedBio, activeMainTab]);
-
-  // Auto-centralização da aba "Perfil de @[amigo]" ao entrar no perfil do amigo
-  const visitingTabRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    if (isVisiting && visitingTabRef.current) {
-      const timer = setTimeout(() => {
-        visitingTabRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-      }, 70);
-      return () => clearTimeout(timer);
-    }
-  }, [isVisiting, visitedProfile?.userId]);
+  }, [bioSizeTier, displayedBio]);
 
   // Verificação de Desenvolvedor / Admin via flag protegida do perfil ou sessão autenticada do titular
   const isDevAdmin = useMemo(() => {
@@ -575,7 +625,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     if (rawTarget === currentUserId || clean === myNick || clean === (currentUserId || '').toLowerCase()) {
       setVisitedProfile(null);
       setVisitedAnimes([]);
-      setActiveMainTab('profile');
+      setProfileSectionTab('reviews');
       return;
     }
 
@@ -597,7 +647,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
         setVisitedProfile(targetProf);
         const animesData = await getPublicUserAnimes(targetProf.userId || rawTarget);
         setVisitedAnimes(animesData);
-        setActiveMainTab('profile');
+        setProfileSectionTab('reviews');
       } else {
         setVisitedError(`Nenhum perfil público encontrado para "${rawTarget}".`);
       }
@@ -613,7 +663,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     setVisitedProfile(null);
     setVisitedAnimes([]);
     setVisitedError(null);
-    setActiveMainTab('profile');
+    setProfileSectionTab('reviews');
   };
 
   // Executa busca global flexível por nicks parecidos
@@ -904,341 +954,521 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-5 pb-24 animate-in fade-in duration-200">
-      {/* ========================================================================= */}
-      {/* NAVEGAÇÃO SUPERIOR: SEPARAÇÃO MEU PERFIL vs FEED DA COMUNIDADE vs AMIGOS */}
-      {/* ========================================================================= */}
-      <div className="relative w-full rounded-2xl bg-black/70 backdrop-blur-md border border-white/10 shadow-xl overflow-hidden p-1.5">
-        {/* Indicadores de Rolagem com Degradê sutil nas extremidades */}
-        <div className="pointer-events-none absolute left-0 top-0 bottom-0 w-6 bg-gradient-to-r from-black via-black/60 to-transparent z-10 rounded-l-2xl" />
-        <div className="pointer-events-none absolute right-0 top-0 bottom-0 w-6 bg-gradient-to-l from-black via-black/60 to-transparent z-10 rounded-r-2xl" />
-
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar scroll-smooth px-2 py-0.5">
+    <div className="w-full max-w-4xl mx-auto pb-24 animate-in fade-in duration-200 -mx-1 sm:mx-auto">
+      {/* Faixa limpa de retorno ao visitar perfil de outro usuário */}
+      {isVisiting && (
+        <div className="flex items-center justify-between px-3 py-2.5 border-b border-white/10 bg-black sticky top-0 z-30">
           <button
             type="button"
-            onClick={(e) => {
-              e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-              if (isVisiting) handleReturnToMyProfile();
-              setActiveMainTab('profile');
-            }}
-            className={`flex items-center gap-2 py-2 px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer select-none shrink-0 ${
-              activeMainTab === 'profile' && !isVisiting
-                ? 'bg-white/10 text-amber-300 border border-amber-400/40 shadow-sm font-bold'
-                : 'text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent'
-            }`}
+            onClick={handleReturnToMyProfile}
+            className="inline-flex items-center gap-2 text-sm font-semibold text-white hover:text-amber-300 transition-colors cursor-pointer min-h-[36px]"
           >
-            <Crown className="w-4 h-4 text-amber-400" />
-            <span>Meu Perfil</span>
+            <ArrowLeft className="w-4 h-4" />
+            <span>Voltar</span>
           </button>
-
-          {isVisiting && (
-            <button
-              ref={visitingTabRef}
-              type="button"
-              onClick={(e) => {
-                e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-                setActiveMainTab('profile');
-              }}
-              className={`flex items-center gap-2 py-2 px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer select-none shrink-0 ${
-                activeMainTab === 'profile'
-                  ? 'bg-white/10 text-amber-300 border border-amber-400/40 shadow-sm font-bold'
-                  : 'text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent'
-              }`}
-            >
-              <Users className="w-4 h-4 text-amber-400" />
-              <span>Perfil de @{currentDisplayedProfile?.publicUsername || 'Visitante'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-              if (isVisiting) handleReturnToMyProfile();
-              setActiveMainTab('feed');
-            }}
-            className={`flex items-center gap-2 py-2 px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer select-none shrink-0 ${
-              activeMainTab === 'feed'
-                ? 'bg-white/10 text-amber-300 border border-amber-400/40 shadow-sm font-bold'
-                : 'text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4 text-amber-400" />
-            <span>Feed da Comunidade</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-              if (isVisiting) handleReturnToMyProfile();
-              setActiveMainTab('friends');
-            }}
-            className={`flex items-center gap-2 py-2 px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer select-none shrink-0 ${
-              activeMainTab === 'friends'
-                ? 'bg-white/10 text-amber-300 border border-amber-400/40 shadow-sm font-bold'
-                : 'text-slate-400 hover:text-white hover:bg-white/[0.04] border border-transparent'
-            }`}
-          >
-            <Users className="w-4 h-4 text-amber-400" />
-            <span>Amigos & Conexões</span>
-          </button>
+          <span className="text-xs font-bold text-neutral-400 truncate max-w-[55%]">
+            @{currentDisplayedProfile?.publicUsername?.replace(/^@/, '') || 'Visitante'}
+          </span>
         </div>
-      </div>
+      )}
 
-      {/* Erro de busca de perfil */}
+      {/* Aviso de erro de busca de perfil */}
       {visitedError && (
-        <div className="p-3 rounded-2xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
+        <div className="mx-3 mt-3 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
           <Info className="w-4 h-4 shrink-0" />
           <span>{visitedError}</span>
         </div>
       )}
 
+      {/* Toast de Link Copiado */}
+      {copiedLink && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-emerald-500 text-slate-950 font-black text-xs shadow-2xl animate-in fade-in">
+          Link do perfil copiado!
+        </div>
+      )}
+
+      {/* Aviso de erro ao seguir/deixar de seguir */}
+      {followError && (
+        <div
+          role="alert"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-xl bg-rose-950/95 border border-rose-500/40 text-rose-200 font-semibold text-xs shadow-2xl backdrop-blur-md text-center animate-in fade-in"
+        >
+          {followError}
+        </div>
+      )}
+
       {/* ========================================================================= */}
-      {/* ABA 1: VISUALIZAÇÃO DO PERFIL (MEU PERFIL OU PERFIL VISITADO) */}
+      {/* 1. CABEÇALHO ABERTO NO PRETO PURO (INSPIRAÇÃO INSTAGRAM — SEM CAIXAS)     */}
       {/* ========================================================================= */}
-      {activeMainTab === 'profile' && (
-        <div className="space-y-5 animate-in fade-in duration-200">
-          {/* ========================================================================= */}
-          {/* 1. CABEÇALHO UNIFICADO: BANNER PANORÂMICO NATURAL + IDENTIDADE INTEGRADA */}
-          {/* ========================================================================= */}
-          <div className="w-full bg-black border border-white/10 rounded-3xl overflow-hidden shadow-2xl relative">
-            {/* Banner com Proporção Natural (Permite ver a arte completa sem cortes forçados) */}
-            <div className="relative w-full aspect-[16/9] sm:aspect-[21/9] max-h-72 sm:max-h-80 overflow-hidden bg-black">
-              {currentDisplayedProfile?.customBannerUrl ? (
-                <img
-                  src={currentDisplayedProfile.customBannerUrl}
-                  alt="Banner do Perfil"
-                  referrerPolicy="no-referrer"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).style.display = 'none';
-                  }}
-                  className="w-full h-full object-cover object-center brightness-100"
-                />
-              ) : (
-                <div className="w-full h-full bg-gradient-to-r from-neutral-950 via-black to-neutral-950 flex items-center justify-center text-slate-600 text-xs" />
-              )}
-
-              {/* Sombra suave com degradê cobrindo os 20% inferiores do banner para fundir no fundo preto sem divisão */}
-              <div className="absolute bottom-0 inset-x-0 h-[20%] bg-gradient-to-b from-transparent via-black/50 to-black pointer-events-none z-10" />
-
-              {/* Botão de Compartilhar: Apenas ícone verde neon sutil e chamativo no topo direito do banner */}
-              <button
-                type="button"
-                id="btn-share-profile-banner"
-                onClick={handleShareProfile}
-                title="Compartilhar Perfil"
-                className="absolute top-3.5 right-3.5 z-20 p-1.5 text-emerald-400 hover:text-emerald-300 transition-transform active:scale-90 hover:scale-110 cursor-pointer drop-shadow-[0_2px_10px_rgba(52,211,153,0.85)] select-none"
-              >
-                <Share2 className="w-5 h-5 stroke-[2.2]" />
-              </button>
-
-              {/* Toast de Link Copiado */}
-              {copiedLink && (
-                <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-30 px-3.5 py-1.5 rounded-full bg-emerald-500 text-slate-950 font-black text-xs shadow-2xl animate-in fade-in">
-                  Link copiado com sucesso!
-                </div>
-              )}
-
-              {/* Aviso de erro ao seguir/deixar de seguir */}
-              {followError && (
-                <div
-                  role="alert"
-                  className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 max-w-[92vw] px-4 py-2.5 rounded-xl bg-rose-950/95 border border-rose-500/40 text-rose-200 font-semibold text-xs shadow-2xl backdrop-blur-md text-center animate-in fade-in"
-                >
-                  {followError}
-                </div>
-              )}
-            </div>
-
-            {/* Bloco de Informações Travado: Altura fixa idêntica entre perfil próprio e de amigos */}
-            <div
-              onClick={effectiveIsOwner ? handleOpenEdit : undefined}
-              role={effectiveIsOwner ? 'button' : undefined}
-              tabIndex={effectiveIsOwner ? 0 : undefined}
-              onKeyDown={(e) => {
-                if (effectiveIsOwner && (e.key === 'Enter' || e.key === ' ')) {
-                  e.preventDefault();
-                  handleOpenEdit();
-                }
+      <div className="w-full bg-black">
+        {/* Banner limpo fundindo suavemente no preto puro */}
+        <div className="relative w-full aspect-[16/7] sm:aspect-[21/8] max-h-56 sm:max-h-64 overflow-hidden bg-neutral-950">
+          {currentDisplayedProfile?.customBannerUrl ? (
+            <img
+              src={currentDisplayedProfile.customBannerUrl}
+              alt="Banner do Perfil"
+              referrerPolicy="no-referrer"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
               }}
-              title={effectiveIsOwner ? 'Clique para editar seu perfil' : undefined}
-              className={`px-4 sm:px-6 pb-2 pt-0 relative bg-black h-[74px] sm:h-[82px] flex flex-col justify-between transition-colors ${
-                effectiveIsOwner
-                  ? 'cursor-pointer hover:bg-neutral-950/60 group/profileCard select-none'
-                  : ''
+              className="w-full h-full object-cover object-center"
+            />
+          ) : (
+            <div className="w-full h-full bg-gradient-to-b from-neutral-900 to-black" />
+          )}
+          <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black via-black/60 to-transparent pointer-events-none" />
+        </div>
+
+        {/* Bloco principal aberto: Avatar + 3 contadores clicáveis + Identidade + Ações */}
+        <div className="px-4 sm:px-6 pb-4">
+          {/* Linha Avatar + 3 Contadores estilo Instagram */}
+          <div className="flex items-end gap-4 sm:gap-8 -mt-10 sm:-mt-12 relative z-10">
+            <button
+              type="button"
+              onClick={effectiveIsOwner ? handleOpenEdit : undefined}
+              disabled={!effectiveIsOwner}
+              title={effectiveIsOwner ? 'Editar perfil' : undefined}
+              className={`relative shrink-0 rounded-full p-[3px] bg-gradient-to-tr from-amber-400 via-yellow-500 to-amber-200 shadow-[0_0_24px_rgba(245,158,11,0.2)] ${
+                effectiveIsOwner ? 'cursor-pointer active:scale-95 transition-transform' : 'cursor-default'
               }`}
             >
-              {/* Linha Superior: Avatar Flutuante + @Nick, Título e Bio com fonte auto-ajustável */}
-              <div className="flex flex-row items-start gap-3.5 sm:gap-5 -mt-10 sm:-mt-12 relative z-20">
-                {/* Avatar Circular Flutuante com Glow Dourado */}
-                <div className="relative shrink-0">
-                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full p-1 bg-gradient-to-tr from-amber-400 via-yellow-500 to-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.25)]">
-                    <div className="w-full h-full rounded-full overflow-hidden bg-black relative">
-                      {currentDisplayedProfile?.customAvatarUrl ? (
-                        <img
-                          src={currentDisplayedProfile.customAvatarUrl}
-                          alt={currentDisplayedProfile.publicUsername || 'Avatar'}
-                          referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            (e.currentTarget as HTMLImageElement).src =
-                              'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80';
-                          }}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-slate-300 font-black text-2xl">
-                          {(currentDisplayedProfile?.publicUsername || 'O').slice(0, 2).toUpperCase()}
-                        </div>
-                      )}
-                    </div>
+              <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden bg-black ring-2 ring-black">
+                {currentDisplayedProfile?.customAvatarUrl ? (
+                  <img
+                    src={currentDisplayedProfile.customAvatarUrl}
+                    alt={currentDisplayedProfile.publicUsername || 'Avatar'}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                    }}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-slate-300 font-black text-2xl">
+                    {(currentDisplayedProfile?.publicUsername || 'O').slice(0, 2).toUpperCase()}
                   </div>
-                </div>
-
-                {/* Conteúdo ao lado do Avatar: @Nick, Título e caixa fixa da Bio */}
-                <div className="pt-1 sm:pt-1.5 min-w-0 flex-1 flex flex-col">
-                  <div className="flex items-center gap-2 flex-nowrap min-w-0">
-                    <h1 className="text-base sm:text-xl md:text-2xl font-black text-white tracking-tight truncate leading-tight">
-                      @{currentDisplayedProfile?.publicUsername?.replace(/^@/, '') || 'Otaku'}
-                    </h1>
-
-                    {isDevAdmin && (
-                      <div className="h-5 sm:h-6 inline-flex items-center gap-1 px-2 sm:px-2.5 rounded-full bg-purple-500/20 border border-purple-400/50 text-purple-300 text-[9.5px] sm:text-[10px] font-black tracking-wider uppercase shadow-[0_0_10px_rgba(168,85,247,0.3)] shrink-0 select-none whitespace-nowrap">
-                        <ShieldCheck className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-purple-400" />
-                        <span>DEV / ADMIN</span>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="mt-0.5 flex items-center gap-1.5 text-amber-400 text-xs sm:text-sm font-bold min-w-0 leading-tight">
-                    <Crown className="w-3.5 h-3.5 fill-amber-400 shrink-0" />
-                    <span className="truncate">{currentDisplayedProfile?.honoraryTitle || 'Viajante dos Animes'}</span>
-                  </div>
-
-                  {/* Bio completa em caixa de altura fixa: diminui a fonte automaticamente se a frase for longa */}
-                  <div
-                    ref={bioBoxRef}
-                    className="mt-0.5 h-[36px] sm:h-[38px] overflow-hidden flex items-start"
-                  >
-                    <p className={`w-full text-slate-300 break-words ${BIO_SIZE_TIERS[bioSizeTier]}`}>
-                      {displayedBio}
-                    </p>
-                  </div>
-                </div>
+                )}
               </div>
+            </button>
 
-              {/* Faixa inferior centralizada exclusiva para botões compactos de visitante, sem empurrar o bloco */}
-              {!effectiveIsOwner && (
-                <div className="relative z-20 h-[24px] flex items-center justify-center gap-2 flex-nowrap">
-                  <button
-                    type="button"
-                    disabled={isTogglingFollow}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleToggleFollow();
-                    }}
-                    className={`inline-flex items-center justify-center gap-1 h-[22px] px-2.5 rounded-md text-[10px] font-bold tracking-tight transition-all active:scale-95 shadow-sm cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-wait ${
-                      isFollowingCurrent
-                        ? 'bg-white/10 text-slate-200 border border-white/20 hover:border-red-400/70 hover:text-red-200'
-                        : 'bg-amber-400 text-slate-950 shadow-amber-400/20 hover:bg-amber-300'
-                    }`}
-                  >
-                    {isFollowingCurrent ? <UserCheck className="w-3 h-3 shrink-0" /> : <UserPlus className="w-3 h-3 shrink-0" />}
-                    <span>{isFollowingCurrent ? 'Seguindo' : 'Seguir'}</span>
-                  </button>
+            <div className="flex-1 grid grid-cols-3 gap-2 pb-1.5 text-center sm:text-left">
+              <button
+                type="button"
+                onClick={() => setProfileSectionTab('collection')}
+                className="flex flex-col sm:items-start items-center cursor-pointer hover:opacity-80 transition-opacity"
+              >
+                <span className="text-base sm:text-lg font-black text-white tabular-nums leading-tight">
+                  {stats.totalAnimes}
+                </span>
+                <span className="text-[11px] sm:text-xs text-neutral-400">animes</span>
+              </button>
 
-                  <button
-                    type="button"
-                    id="btn-compare-lists-action"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsVersusModalOpen(true);
-                    }}
-                    className="inline-flex items-center justify-center gap-1 h-[22px] px-2.5 rounded-md bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/45 text-amber-300 text-[10px] font-bold tracking-tight transition-all active:scale-95 shadow-sm shadow-amber-400/10 cursor-pointer whitespace-nowrap"
-                  >
-                    <Swords className="w-3 h-3 text-amber-400 shrink-0" />
-                    <span>Comparar Listas</span>
-                  </button>
+              <button
+                type="button"
+                onClick={() => setProfileSectionTab('reviews')}
+                className="flex flex-col sm:items-start items-center cursor-pointer hover:opacity-80 transition-opacity"
+              >
+                <span className="text-base sm:text-lg font-black text-white tabular-nums leading-tight">
+                  {profileUserReviews.length}
+                </span>
+                <span className="text-[11px] sm:text-xs text-neutral-400">resenhas</span>
+              </button>
+
+              {effectiveIsOwner ? (
+                <button
+                  type="button"
+                  onClick={() => setProfileSectionTab('friends')}
+                  className="flex flex-col sm:items-start items-center cursor-pointer hover:opacity-80 transition-opacity"
+                >
+                  <span className="text-base sm:text-lg font-black text-white tabular-nums leading-tight">
+                    {followingList.length}
+                  </span>
+                  <span className="text-[11px] sm:text-xs text-neutral-400">seguindo</span>
+                </button>
+              ) : (
+                <div className="flex flex-col sm:items-start items-center">
+                  <span className="text-base sm:text-lg font-black text-white tabular-nums leading-tight">
+                    {stats.meanScore}
+                  </span>
+                  <span className="text-[11px] sm:text-xs text-neutral-400">nota média</span>
                 </div>
               )}
             </div>
           </div>
 
-          {/* ========================================================================= */}
-          {/* 2. ESTATÍSTICAS DO PERFIL COMPACTAS (3 INFORMAÇÕES ESSENCIAIS + LINK) */}
-          {/* ========================================================================= */}
-          <div
-            id="container-profile-stats"
-            className="w-full bg-black border border-white/10 rounded-2xl py-3 px-4 sm:px-6 shadow-2xl relative space-y-2.5 transition-all duration-300"
-          >
-            {/* Cabeçalho da Seção de Estatísticas: Ícone e Título Centralizados no Topo */}
-            <div className="w-full flex items-center justify-center gap-2 pb-1.5 border-b border-white/5">
-              <div className="w-5 h-5 rounded-md bg-amber-400/10 border border-amber-400/25 flex items-center justify-center text-amber-400 shrink-0">
-                <BarChart2 className="w-3 h-3" />
-              </div>
-              <h3 className="text-xs font-bold text-white tracking-wide uppercase">
-                Estatísticas
-              </h3>
+          {/* @Nick, selo DEV discreto, título honorário e bio */}
+          <div className="mt-3 space-y-0.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-base sm:text-lg font-black text-white tracking-tight truncate leading-tight">
+                @{currentDisplayedProfile?.publicUsername?.replace(/^@/, '') || 'Otaku'}
+              </h1>
+              {isDevAdmin && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-purple-300 shrink-0 whitespace-nowrap">
+                  <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
+                  <span>DEV</span>
+                </span>
+              )}
             </div>
 
-            {/* Faixa Horizontal com 3 Métricas Essenciais */}
-            <div className="grid grid-cols-3 gap-2 sm:gap-4 w-full text-center">
-              {/* 1. Tempo Assistido */}
-              <div className="flex flex-col items-center gap-0.5">
-                <div className="flex items-center gap-1 text-slate-400 text-[11px] font-medium">
-                  <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>Tempo</span>
-                </div>
-                <span
-                  title={`Total aproximado: ${stats.totalHours.toLocaleString('pt-BR')} horas assistidas`}
-                  className="text-sm sm:text-base md:text-lg font-black text-white cursor-help"
-                >
-                  {stats.formattedTime}
-                </span>
-              </div>
-
-              {/* 2. Quantidade de Episódios */}
-              <div className="flex flex-col items-center gap-0.5 border-x border-white/5">
-                <div className="flex items-center gap-1 text-slate-400 text-[11px] font-medium">
-                  <Film className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                  <span>Episódios</span>
-                </div>
-                <span className="text-sm sm:text-base md:text-lg font-black text-white">
-                  {stats.totalEps.toLocaleString('pt-BR')}
-                </span>
-              </div>
-
-              {/* 3. Nota (Média) */}
-              <div className="flex flex-col items-center gap-0.5">
-                <div className="flex items-center gap-1 text-slate-400 text-[11px] font-medium">
-                  <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400 shrink-0" />
-                  <span>Nota (Média)</span>
-                </div>
-                <span className="text-sm sm:text-base md:text-lg font-black text-white">
-                  {stats.meanScore}
-                </span>
-              </div>
+            <div className="flex items-center gap-1.5 text-amber-400 text-xs font-semibold min-w-0">
+              <Crown className="w-3 h-3 fill-amber-400 shrink-0" />
+              <span className="truncate">{currentDisplayedProfile?.honoraryTitle || 'Viajante dos Animes'}</span>
             </div>
 
-            {/* Link Sutil Centralizado para Estatísticas Completas */}
-            {onOpenStatsDetail && (
-              <div className="pt-1.5 border-t border-white/5 flex justify-center">
-                <button
-                  type="button"
-                  id="btn-open-full-stats"
-                  onClick={onOpenStatsDetail}
-                  className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-amber-300 font-semibold transition-colors cursor-pointer py-0.5 px-3 rounded-full hover:bg-white/[0.04] group/stats-link"
-                >
-                  <span>Estatísticas completas</span>
-                  <ArrowRight className="w-3 h-3 text-slate-400 group-hover/stats-link:text-amber-300 group-hover/stats-link:translate-x-0.5 transition-transform" />
-                </button>
-              </div>
-            )}
+            <div
+              ref={bioBoxRef}
+              className="pt-1 max-h-[54px] overflow-hidden flex items-start"
+            >
+              <p className={`w-full text-neutral-300 break-words ${BIO_SIZE_TIERS[bioSizeTier]}`}>
+                {displayedBio}
+              </p>
+            </div>
           </div>
 
-          {/* ========================================================================= */}
-          {/* 3. TOP 5 PÓDIO REFORMULADO (Cards em Aspect 2:3, sem espremer no mobile) */}
-          {/* ========================================================================= */}
+          {/* Faixa única de ações compactas (sem disputar espaço) */}
+          <div className="mt-3.5 flex items-center gap-2">
+            {effectiveIsOwner ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleOpenEdit}
+                  className="flex-1 h-9 sm:h-10 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
+                >
+                  Editar perfil
+                </button>
+                <button
+                  type="button"
+                  id="btn-share-profile-banner"
+                  onClick={handleShareProfile}
+                  className="flex-1 h-9 sm:h-10 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
+                >
+                  Compartilhar
+                </button>
+                <button
+                  type="button"
+                  id="btn-write-review-header"
+                  onClick={() => setIsWriteReviewOpen(true)}
+                  title="Escrever resenha"
+                  aria-label="Escrever resenha"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shrink-0 transition-colors cursor-pointer active:scale-95"
+                >
+                  <Plus className="w-5 h-5 stroke-[2.5]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileSectionTab('friends')}
+                  title="Amigos e buscar membros"
+                  aria-label="Amigos e buscar membros"
+                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer active:scale-95 ${
+                    profileSectionTab === 'friends'
+                      ? 'bg-white text-black'
+                      : 'bg-white/[0.08] hover:bg-white/[0.14] text-white'
+                  }`}
+                >
+                  <UserPlus className="w-4 h-4" />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={isTogglingFollow}
+                  onClick={handleToggleFollow}
+                  className={`flex-1 h-9 sm:h-10 px-3 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98] disabled:opacity-60 whitespace-nowrap ${
+                    isFollowingCurrent
+                      ? 'bg-white/[0.08] hover:bg-rose-500/20 text-white hover:text-rose-200'
+                      : 'bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold'
+                  }`}
+                >
+                  {isFollowingCurrent ? <UserCheck className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+                  <span>{isFollowingCurrent ? 'Seguindo' : 'Seguir'}</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-compare-lists-action"
+                  onClick={() => setIsVersusModalOpen(true)}
+                  className="flex-1 h-9 sm:h-10 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
+                >
+                  <Swords className="w-4 h-4 text-amber-400" />
+                  <span>Comparar Listas</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-share-profile-banner"
+                  onClick={handleShareProfile}
+                  title="Compartilhar perfil"
+                  aria-label="Compartilhar perfil"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer active:scale-95"
+                >
+                  <Share2 className="w-4 h-4" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Faixa compacta de estatísticas direto no preto (linhas finas, sem caixa) */}
+        <div
+          id="container-profile-stats"
+          className="px-4 sm:px-6 py-2.5 border-y border-white/10 flex items-center justify-between gap-3 flex-wrap"
+        >
+          <div className="flex items-center gap-3 sm:gap-5 text-xs text-neutral-400 flex-wrap">
+            <span className="inline-flex items-center gap-1" title={`Total aproximado: ${stats.totalHours.toLocaleString('pt-BR')} horas assistidas`}>
+              <Clock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <strong className="text-white font-bold tabular-nums">{stats.formattedTime}</strong>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Film className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <strong className="text-white font-bold tabular-nums">{stats.totalEps.toLocaleString('pt-BR')}</strong>
+              <span className="hidden sm:inline">eps</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400 shrink-0" />
+              <strong className="text-white font-bold tabular-nums">{stats.meanScore}</strong>
+            </span>
+          </div>
+
+          {onOpenStatsDetail && (
+            <button
+              type="button"
+              id="btn-open-full-stats"
+              onClick={onOpenStatsDetail}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-400 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <span>Estatísticas</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+
+        {/* Fileira horizontal de Insígnias (estilo destaques circulares, sem caixa gigante) */}
+        <div className="px-4 sm:px-6 py-3.5 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-neutral-300">Insígnias</span>
+            <button
+              type="button"
+              id="btn-view-all-badges"
+              onClick={() => setIsBadgesModalOpen(true)}
+              className="text-[11px] font-semibold text-neutral-400 hover:text-amber-300 inline-flex items-center gap-0.5 transition-colors cursor-pointer"
+            >
+              <span>Ver todas</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-5 gap-2 sm:gap-4 items-center">
+            {slotBadges.map((badge, slotIndex) => {
+              if (badge) {
+                return (
+                  <button
+                    key={`slot-badge-${slotIndex}-${badge.id}`}
+                    type="button"
+                    onClick={() => setIsBadgesModalOpen(true)}
+                    title={`${badge.title} - Gerenciar insígnias`}
+                    className="flex flex-col items-center justify-center cursor-pointer transition-transform hover:scale-105 active:scale-95"
+                  >
+                    <HexBadge
+                      badgeId={badge.id}
+                      title={badge.title}
+                      icon={badge.icon}
+                      tone={getBadgeTone(badge.tier)}
+                      isUnlocked={true}
+                      size="sm"
+                      showSubtitle={false}
+                      onClick={() => setIsBadgesModalOpen(true)}
+                    />
+                  </button>
+                );
+              }
+
+              return (
+                <button
+                  key={`slot-empty-${slotIndex}`}
+                  type="button"
+                  onClick={() => {
+                    if (effectiveIsOwner) setIsBadgesModalOpen(true);
+                  }}
+                  disabled={!effectiveIsOwner}
+                  title={effectiveIsOwner ? 'Adicionar insígnia' : 'Vazio'}
+                  className={`flex flex-col items-center gap-1 py-1 transition-opacity ${
+                    effectiveIsOwner ? 'cursor-pointer hover:opacity-100 opacity-75' : 'cursor-default opacity-30'
+                  }`}
+                >
+                  <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-dashed border-white/25 flex items-center justify-center text-neutral-400">
+                    <Plus className="w-4 h-4" />
+                  </div>
+                  <span className="text-[10px] text-neutral-500">
+                    {effectiveIsOwner ? 'Slot' : '—'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Barra de ícones rente (idêntica ao ritmo limpo do Instagram, zero pills) */}
+        <div
+          className={`grid border-y border-white/10 bg-black ${
+            effectiveIsOwner ? 'grid-cols-4' : 'grid-cols-2'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setProfileSectionTab('reviews')}
+            aria-label="Resenhas"
+            title="Resenhas"
+            className={`min-h-[46px] flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
+              profileSectionTab === 'reviews'
+                ? 'border-amber-400 text-white'
+                : 'border-transparent text-neutral-500 hover:text-neutral-300'
+            }`}
+          >
+            <Grid3x3 className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setProfileSectionTab('collection')}
+            aria-label="Top 5 e Coleção"
+            title="Top 5 e Coleção"
+            className={`min-h-[46px] flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
+              profileSectionTab === 'collection'
+                ? 'border-amber-400 text-white'
+                : 'border-transparent text-neutral-500 hover:text-neutral-300'
+            }`}
+          >
+            <Tv className="w-5 h-5" />
+          </button>
+
+          {effectiveIsOwner && (
+            <button
+              type="button"
+              onClick={() => setProfileSectionTab('feed')}
+              aria-label="Feed da Comunidade e Amigos"
+              title="Feed"
+              className={`min-h-[46px] flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
+                profileSectionTab === 'feed'
+                  ? 'border-amber-400 text-white'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-300'
+              }`}
+            >
+              <MessageSquare className="w-5 h-5" />
+            </button>
+          )}
+
+          {effectiveIsOwner && (
+            <button
+              type="button"
+              onClick={() => setProfileSectionTab('friends')}
+              aria-label="Amigos e Conexões"
+              title="Amigos"
+              className={`min-h-[46px] flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
+                profileSectionTab === 'friends'
+                  ? 'border-amber-400 text-white'
+                  : 'border-transparent text-neutral-500 hover:text-neutral-300'
+              }`}
+            >
+              <Users className="w-5 h-5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* CONTEÚDO DAS ABAS                                                         */}
+      {/* ========================================================================= */}
+
+      {/* ABA A: RESENHAS EM GRADE 3×3 (PRÓPRIAS OU DO AMIGO VISITADO — SEM LIMITE) */}
+      {profileSectionTab === 'reviews' && (
+        <div className="animate-in fade-in duration-200">
+          {isLoadingProfileReviews ? (
+            <div className="grid grid-cols-3 gap-0.5 sm:gap-1 pt-0.5">
+              {[0, 1, 2, 3, 4, 5].map((idx) => (
+                <div key={idx} className="aspect-[3/4] bg-neutral-900 animate-pulse" />
+              ))}
+            </div>
+          ) : profileUserReviews.length === 0 ? (
+            <div className="px-6 py-14 text-center space-y-3">
+              <div className="w-12 h-12 rounded-full border border-white/15 flex items-center justify-center text-neutral-500 mx-auto">
+                <Feather className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-white">
+                  {effectiveIsOwner
+                    ? 'Nenhuma resenha publicada ainda'
+                    : 'Este perfil ainda não publicou resenhas'}
+                </p>
+                {effectiveIsOwner && (
+                  <p className="text-xs text-neutral-500 max-w-xs mx-auto">
+                    Suas análises ficam salvas no seu perfil e aparecem nesta grade.
+                  </p>
+                )}
+              </div>
+              {effectiveIsOwner && (
+                <button
+                  type="button"
+                  onClick={() => setIsWriteReviewOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition-colors cursor-pointer active:scale-95"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Escrever primeira resenha</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-0.5 sm:gap-1 pt-0.5">
+              {profileUserReviews.map((rev) => (
+                <button
+                  key={rev.id}
+                  type="button"
+                  onClick={() => setSelectedFullReview(rev)}
+                  title={`${rev.animeTitle} — ${Number(rev.rating).toFixed(1)}`}
+                  className="group relative aspect-[3/4] w-full overflow-hidden bg-neutral-900 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                >
+                  {rev.animeCoverUrl ? (
+                    <img
+                      src={rev.animeCoverUrl}
+                      alt={rev.animeTitle}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-gradient-to-br from-neutral-800 to-neutral-950 text-neutral-500">
+                      <Film className="w-6 h-6 mb-1" />
+                    </div>
+                  )}
+
+                  <div className="absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-black/70 to-transparent pointer-events-none" />
+                  <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/90 via-black/45 to-transparent pointer-events-none" />
+
+                  {rev.hasSpoilers && (
+                    <span
+                      title="Contém spoilers"
+                      className="absolute top-1.5 left-1.5 p-1 rounded-md bg-black/70 text-amber-400"
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                    </span>
+                  )}
+
+                  <span className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-black/70 text-amber-300 text-[10px] font-black tabular-nums">
+                    <Star className="w-2.5 h-2.5 fill-amber-300" />
+                    {Number(rev.rating).toFixed(1)}
+                  </span>
+
+                  <p className="absolute inset-x-1.5 bottom-1.5 text-[10px] sm:text-[11px] font-bold text-white leading-tight line-clamp-2 drop-shadow">
+                    {rev.animeTitle}
+                  </p>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ABA B: TOP 5 PÓDIO & COLEÇÃO COMPLETA */}
+      {profileSectionTab === 'collection' && (
+        <div className="px-3 sm:px-6 pt-4 space-y-6 animate-in fade-in duration-200">
           <Top5Podium
             animes={top5Animes}
             isEditable={effectiveIsOwner}
@@ -1246,302 +1476,256 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
             onSelectAnime={handleOpenAnimeInfo}
           />
 
-          {/* ========================================================================= */}
-          {/* 4. SISTEMA DE 5 INSÍGNIAS (SEM PREENCHIMENTO AUTOMÁTICO) */}
-          {/* ========================================================================= */}
-          <div className="w-full bg-black/60 backdrop-blur-md border border-white/10 rounded-3xl p-4 sm:p-6 shadow-2xl relative">
-            <div className="flex items-center justify-between gap-3 mb-6">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
-                  <Award className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm sm:text-base font-black text-white">
-                    5 INSÍGNIAS EM DESTAQUE
-                  </h3>
-                  <p className="text-[11px] text-slate-400">
-                    Apenas as insígnias escolhidas a dedo por você ocupam estes 5 slots
-                  </p>
-                </div>
-              </div>
+          <div className="pt-4 border-t border-white/10 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <h3 className="text-sm font-bold text-white">
+                Coleção <span className="text-neutral-500 font-normal">· {currentDisplayedAnimes.length}</span>
+              </h3>
 
-              <button
-                type="button"
-                id="btn-view-all-badges"
-                onClick={() => setIsBadgesModalOpen(true)}
-                className="text-xs text-slate-400 hover:text-amber-400 font-bold flex items-center gap-1 transition-colors cursor-pointer"
-              >
-                <span>Ver todas as insígnias</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </button>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Filtrar anime por nome..."
+                  value={collectionSearch}
+                  onChange={(e) => setCollectionSearch(e.target.value)}
+                  className="w-full pl-9 pr-8 py-2 rounded-xl bg-white/[0.06] text-white text-xs placeholder:text-neutral-500 focus:outline-none focus:ring-1 focus:ring-amber-400 transition-colors"
+                />
+                {collectionSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCollectionSearch('')}
+                    aria-label="Limpar busca"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Grid dos 5 Slots de Insígnias Compacto e Proporcional */}
-            <div className="grid grid-cols-5 gap-1.5 sm:gap-3 md:gap-4 py-2">
-              {slotBadges.map((badge, slotIndex) => {
-                if (badge) {
+            {filteredCollection.length === 0 ? (
+              <p className="py-10 text-center text-neutral-500 text-xs">
+                Nenhum anime encontrado com este nome.
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
+                {filteredCollection.map((anime) => {
+                  const statusMeta = getAnimeStatusMeta(anime.status);
+
                   return (
                     <div
-                      key={`slot-badge-${slotIndex}-${badge.id}`}
-                      onClick={() => setIsBadgesModalOpen(true)}
-                      title={`${badge.title} - Clique para gerenciar insígnias`}
-                      className="flex flex-col items-center justify-start text-center p-1 sm:p-2 rounded-xl sm:rounded-2xl bg-white/[0.02] border border-white/5 hover:border-amber-400/40 transition-all group cursor-pointer min-h-[96px] sm:min-h-[110px]"
+                      key={anime.id}
+                      onClick={() => handleOpenAnimeInfo(anime)}
+                      title={`${anime.title} - Ver detalhes`}
+                      className="group relative rounded-xl overflow-hidden bg-neutral-950 hover:opacity-95 transition-all cursor-pointer flex flex-col"
                     >
-                      <HexBadge
-                        badgeId={badge.id}
-                        title={badge.title}
-                        icon={badge.icon}
-                        tone={getBadgeTone(badge.tier)}
-                        isUnlocked={true}
-                        size="sm"
-                        showSubtitle={false}
-                        onClick={() => setIsBadgesModalOpen(true)}
-                      />
+                      <div className="relative aspect-[3/4.2] w-full overflow-hidden bg-neutral-900 shrink-0">
+                        {anime.coverUrl ? (
+                          <img
+                            src={anime.coverUrl}
+                            alt={anime.title}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-neutral-600 text-xs">
+                            Sem Capa
+                          </div>
+                        )}
+
+                        <div className="absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-black/75 to-transparent pointer-events-none" />
+                        <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-black via-black/60 to-transparent pointer-events-none" />
+
+                        {typeof anime.rating === 'number' && anime.rating > 0 && (
+                          <div className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md bg-black/80 text-amber-300 text-[10px] font-black flex items-center gap-0.5 tabular-nums">
+                            <Star className="w-2.5 h-2.5 fill-amber-300 text-amber-300" />
+                            <span>{Number(anime.rating).toFixed(1)}</span>
+                          </div>
+                        )}
+
+                        <div className={`absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[9.5px] font-bold ${statusMeta.badgeBg}`}>
+                          {statusMeta.label}
+                        </div>
+                      </div>
+
+                      <div className="pt-1.5 pb-1 flex-1 flex flex-col justify-between">
+                        <span className="text-xs font-semibold text-white line-clamp-1 group-hover:text-amber-300 transition-colors">
+                          {anime.title}
+                        </span>
+
+                        {!effectiveIsOwner && onAddAnimeFromFriend && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddAnimeFromFriend({
+                                title: anime.title,
+                                coverUrl: anime.coverUrl,
+                                totalEpisodes: anime.totalEpisodes,
+                                rating: anime.rating,
+                              });
+                            }}
+                            className="mt-1.5 w-full py-1 rounded-lg bg-white/[0.08] hover:bg-amber-400 text-amber-300 hover:text-slate-950 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Salvar na Lista</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
-                }
-
-                // Slot Vazio Compacto
-                return (
-                  <button
-                    key={`slot-empty-${slotIndex}`}
-                    type="button"
-                    onClick={() => {
-                      if (effectiveIsOwner) setIsBadgesModalOpen(true);
-                    }}
-                    disabled={!effectiveIsOwner}
-                    title={effectiveIsOwner ? "Adicionar insígnia" : "Slot vazio"}
-                    className={`h-22 sm:h-26 rounded-xl sm:rounded-2xl border-2 border-dashed border-white/10 bg-black/40 hover:bg-white/[0.03] hover:border-amber-400/50 flex flex-col items-center justify-center p-1 sm:p-2 text-center transition-all ${
-                      effectiveIsOwner ? 'cursor-pointer' : 'cursor-default opacity-40'
-                    }`}
-                  >
-                    <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-white/5 flex items-center justify-center mb-1 text-slate-400">
-                      <Plus className="w-3.5 h-3.5" />
-                    </div>
-                    <span className="text-[9px] sm:text-[10px] text-slate-400 font-medium">
-                      {effectiveIsOwner ? '+ Adicionar' : 'Vazio'}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* ========================================================================= */}
-          {/* 5. SEÇÃO DE CONTEÚDO: COLEÇÃO COMPLETA MINIMALISTA & EXPANSÍVEL */}
-          {/* ========================================================================= */}
-          <div ref={collectionTopRef} className="w-full bg-black border border-white/10 rounded-2xl p-4 sm:p-5 shadow-2xl space-y-4">
-            {/* Botão Pequeno de Minimizar / Maximizar Coleção (Sem fundo cinza) */}
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                id="btn-toggle-collection"
-                onClick={() => setIsCollectionExpanded((prev) => !prev)}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-black hover:bg-neutral-900 border border-white/15 hover:border-amber-400/50 text-slate-200 text-xs font-bold transition-all cursor-pointer select-none active:scale-95 shadow-sm"
-              >
-                <Tv className="w-4 h-4 text-amber-400" />
-                <span>Coleção Completa ({currentDisplayedAnimes.length})</span>
-                <span className="text-slate-400 font-normal">
-                  — {isCollectionExpanded ? 'Clique para recolher' : 'Clique para expandir'}
-                </span>
-                {isCollectionExpanded ? (
-                  <ChevronUp className="w-4 h-4 text-amber-400 ml-1" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-slate-400 ml-1" />
-                )}
-              </button>
-            </div>
-
-            {/* Conteúdo Expansível da Coleção */}
-            {isCollectionExpanded && (
-              <div className="space-y-4 pt-2 animate-in fade-in duration-300">
-                {/* Busca Apenas pelo Nome e Filtro Todos */}
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <div className="relative w-full sm:w-80">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      placeholder="Buscar animes por nome..."
-                      value={collectionSearch}
-                      onChange={(e) => setCollectionSearch(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white text-xs focus:outline-none focus:border-amber-400 transition-colors"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2 self-start sm:self-auto">
-                    <button
-                      type="button"
-                      onClick={() => setCollectionSearch('')}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                        !collectionSearch.trim()
-                          ? 'bg-amber-400/20 text-amber-300 border border-amber-400/40'
-                          : 'bg-black/60 text-slate-400 hover:text-white border border-white/10'
-                      }`}
-                    >
-                      Todos ({currentDisplayedAnimes.length})
-                    </button>
-                  </div>
-                </div>
-
-                {/* Grid dos Cards de Animes */}
-                {filteredCollection.length === 0 ? (
-                  <div className="p-8 text-center text-slate-500 text-xs">
-                    Nenhum anime encontrado com este nome.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 pt-1">
-                    {filteredCollection.map((anime) => {
-                      const statusMeta = getAnimeStatusMeta(anime.status);
-
-                      return (
-                        <div
-                          key={anime.id}
-                          onClick={() => handleOpenAnimeInfo(anime)}
-                          title={`${anime.title} - Ver detalhes`}
-                          className="group relative rounded-2xl overflow-hidden bg-black border border-white/10 hover:border-amber-400/60 transition-all cursor-pointer shadow-lg flex flex-col"
-                        >
-                          <div className="relative aspect-[3/4.2] w-full overflow-hidden bg-slate-950 shrink-0">
-                            {anime.coverUrl ? (
-                              <img
-                                src={anime.coverUrl}
-                                alt={anime.title}
-                                referrerPolicy="no-referrer"
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500 ease-out"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-slate-600 text-xs">
-                                Sem Capa
-                              </div>
-                            )}
-
-                            {/* Gradiente escuro sutil no topo para legibilidade da nota */}
-                            <div className="absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-black/80 via-transparent to-transparent pointer-events-none" />
-
-                            {/* Gradiente sutil na base exatamente como nos cards da Agenda */}
-                            <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black via-black/70 to-transparent pointer-events-none" />
-
-                            {/* Nota Pessoal no Topo Direito */}
-                            {typeof anime.rating === 'number' && anime.rating > 0 && (
-                              <div className="absolute top-2 right-2 px-1.5 py-0.5 rounded-lg bg-black/85 backdrop-blur-md border border-amber-400/50 text-amber-300 text-[10px] font-black flex items-center gap-0.5 shadow-md">
-                                <Star className="w-2.5 h-2.5 fill-amber-300 text-amber-300" />
-                                <span>{Number(anime.rating).toFixed(1)}</span>
-                              </div>
-                            )}
-
-                            {/* Tag Oficial de Status com Cores e Nomes Padronizados da Aba Lista */}
-                            <div className={`absolute bottom-2 left-2 px-2 py-0.5 rounded-md backdrop-blur-md text-[9.5px] font-bold ${statusMeta.badgeBg}`}>
-                              {statusMeta.label}
-                            </div>
-                          </div>
-
-                          <div className="p-2.5 flex-1 flex flex-col justify-between">
-                            <span className="text-xs font-bold text-white line-clamp-1 group-hover:text-amber-300 transition-colors">
-                              {anime.title}
-                            </span>
-
-                            {/* Se estiver visitando e o anime não estiver na minha lista, botão de adicionar */}
-                            {!effectiveIsOwner && onAddAnimeFromFriend && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  onAddAnimeFromFriend({
-                                    title: anime.title,
-                                    coverUrl: anime.coverUrl,
-                                    totalEpisodes: anime.totalEpisodes,
-                                    rating: anime.rating,
-                                  });
-                                }}
-                                className="mt-2 w-full py-1 rounded-lg bg-amber-400/20 hover:bg-amber-400 text-amber-300 hover:text-slate-950 text-[10px] font-black flex items-center justify-center gap-1 transition-all"
-                              >
-                                <Plus className="w-3 h-3" />
-                                <span>Salvar na Minha Lista</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Botão no Final da Coleção para Subir e Recolher */}
-                <div className="pt-6 pb-2 flex justify-center border-t border-white/10">
-                  <button
-                    type="button"
-                    id="btn-scroll-top-collapse"
-                    onClick={() => {
-                      collectionTopRef.current?.scrollIntoView({ behavior: 'smooth' });
-                      setIsCollectionExpanded(false);
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.15] border border-white/15 hover:border-amber-400 text-white text-xs font-bold transition-all cursor-pointer shadow-lg active:scale-95"
-                  >
-                    <ChevronUp className="w-4 h-4 text-amber-400" />
-                    <span>Subir e Recolher Coleção</span>
-                  </button>
-                </div>
+                })}
               </div>
             )}
           </div>
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* ABA 2: FEED DA COMUNIDADE (DIÁRIO COLETIVO DE RESENHAS) */}
-      {/* ========================================================================= */}
-      {activeMainTab === 'feed' && (
-        <div className="space-y-4 animate-in fade-in duration-200">
-          {/* Barra Superior Slim em Linha Única (Minhas Resenhas, Escrever Resenha, Recarregar) */}
-          <div className="p-2 sm:p-2.5 rounded-xl bg-[#0c0e15] border border-white/10 flex items-center justify-between gap-2 shadow-xl">
-            {/* Botão Liga/Desliga: Minhas Resenhas (Compacto, discreto, sem amarelão gigante) */}
-            <button
-              type="button"
-              onClick={() => setFeedMode((prev) => (prev === 'mine' ? 'all' : 'mine'))}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer select-none active:scale-95 ${
-                feedMode === 'mine'
-                  ? 'bg-amber-400/15 border border-amber-400/40 text-amber-300'
-                  : 'bg-white/[0.03] hover:bg-white/[0.08] text-slate-400 hover:text-slate-200 border border-white/10'
-              }`}
-            >
-              <Feather className="w-3 h-3 text-amber-400" />
-              <span>Minhas Resenhas</span>
-              {myReviewsCount > 0 && (
-                <span className="text-[10px] text-amber-400 font-bold ml-0.5">
-                  ({myReviewsCount})
-                </span>
-              )}
-            </button>
+      {/* ABA C: FEED LIMPO (GERAL | AMIGOS COM CARROSSEL DE AVATARES) */}
+      {profileSectionTab === 'feed' && (
+        <div className="animate-in fade-in duration-200">
+          {/* Sub-barra limpa em linha única com sublinhado (sem blocos empilhados) */}
+          <div className="px-4 sm:px-6 flex items-center justify-between border-b border-white/10">
+            <div className="flex items-center gap-5">
+              <button
+                type="button"
+                onClick={() => setFeedSubFilter('general')}
+                className={`py-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  feedSubFilter === 'general'
+                    ? 'border-white text-white'
+                    : 'border-transparent text-neutral-500 hover:text-neutral-300'
+                }`}
+              >
+                Geral
+              </button>
+              <button
+                type="button"
+                onClick={() => setFeedSubFilter('friends')}
+                className={`py-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                  feedSubFilter === 'friends'
+                    ? 'border-white text-white'
+                    : 'border-transparent text-neutral-500 hover:text-neutral-300'
+                }`}
+              >
+                Amigos
+              </button>
+            </div>
 
-            {/* Ações da Direita: Escrever Resenha + Atualizar */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1">
               {isOwner && (
                 <button
                   type="button"
                   id="btn-write-review-feed"
                   onClick={() => setIsWriteReviewOpen(true)}
-                  className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-300 hover:to-yellow-400 text-slate-950 font-black text-xs transition-all shadow-sm active:scale-95 shrink-0 cursor-pointer"
+                  title="Escrever resenha"
+                  aria-label="Escrever resenha"
+                  className="p-2 rounded-lg text-amber-400 hover:bg-white/[0.06] transition-colors cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Escrever Resenha</span>
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
                 </button>
               )}
-
               <button
                 type="button"
-                title="Recarregar análises mais recentes"
+                title="Atualizar feed"
+                aria-label="Atualizar feed"
                 onClick={handleRefreshFeed}
-                disabled={isRefreshingFeed}
-                className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/10 border border-white/10 text-slate-300 hover:text-white transition-all cursor-pointer disabled:opacity-50 active:scale-95 shrink-0"
+                disabled={isRefreshingFeed || isLoadingFriendsFeed}
+                className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer disabled:opacity-40"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingFeed ? 'animate-spin text-amber-400' : ''}`} />
+                <RefreshCw className={`w-4 h-4 ${isRefreshingFeed || isLoadingFriendsFeed ? 'animate-spin text-amber-400' : ''}`} />
               </button>
             </div>
           </div>
 
+          {/* Carrossel horizontal de avatares dos amigos (quando Amigos estiver ativo) */}
+          {feedSubFilter === 'friends' && (
+            <div className="px-4 sm:px-6 py-3 border-b border-white/10">
+              {isLoadingFollowed ? (
+                <div className="flex items-center gap-3 overflow-x-auto no-scrollbar">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div key={idx} className="w-12 h-12 rounded-full bg-neutral-900 animate-pulse shrink-0" />
+                  ))}
+                </div>
+              ) : followedProfiles.length === 0 ? (
+                <div className="flex items-center justify-between gap-3 py-1">
+                  <p className="text-xs text-neutral-400">
+                    Você ainda não segue nenhum amigo.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setProfileSectionTab('friends')}
+                    className="text-xs font-bold text-amber-400 hover:text-amber-300 cursor-pointer whitespace-nowrap"
+                  >
+                    Buscar amigos →
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-start gap-3.5 overflow-x-auto no-scrollbar pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFriendUid(null)}
+                    className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+                  >
+                    <div
+                      className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
+                        selectedFriendUid === null
+                          ? 'ring-2 ring-amber-400 bg-amber-400/15 text-amber-300'
+                          : 'bg-white/[0.06] text-neutral-400 hover:bg-white/[0.12]'
+                      }`}
+                    >
+                      <Users className="w-5 h-5" />
+                    </div>
+                    <span className={`text-[10px] max-w-[56px] truncate ${selectedFriendUid === null ? 'text-white font-bold' : 'text-neutral-500'}`}>
+                      Todos
+                    </span>
+                  </button>
+
+                  {followedProfiles.map((friend) => {
+                    const isActive = selectedFriendUid === friend.userId;
+                    const shortNick = (friend.publicUsername || 'amigo').replace(/^@/, '');
+                    return (
+                      <button
+                        key={friend.userId || shortNick}
+                        type="button"
+                        onClick={() => setSelectedFriendUid(isActive ? null : friend.userId)}
+                        className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <div
+                          className={`w-12 h-12 rounded-full overflow-hidden bg-neutral-900 transition-all ${
+                            isActive
+                              ? 'ring-2 ring-amber-400 ring-offset-2 ring-offset-black'
+                              : 'ring-1 ring-white/15 opacity-80 hover:opacity-100'
+                          }`}
+                        >
+                          {friend.customAvatarUrl ? (
+                            <img
+                              src={friend.customAvatarUrl}
+                              alt={shortNick}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-xs font-black text-amber-400 bg-amber-400/10">
+                              {shortNick.slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+                        <span className={`text-[10px] max-w-[60px] truncate ${isActive ? 'text-white font-bold' : 'text-neutral-500'}`}>
+                          {shortNick}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {feedError && (
-            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center justify-between gap-2">
+            <div className="mx-4 mt-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                 <span>{feedError}</span>
@@ -1556,43 +1740,29 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
             </div>
           )}
 
-          {/* Listagem de Resenhas - Estilo Compacto e Fluido */}
-          {displayedFeedReviews.length === 0 ? (
-            feedMode === 'mine' ? (
-              <div className="p-8 rounded-xl bg-[#0c0e15] border border-white/10 text-center space-y-2.5 shadow-md">
-                <div className="w-10 h-10 rounded-xl bg-amber-400/10 border border-amber-400/20 text-amber-400 flex items-center justify-center mx-auto">
-                  <Feather className="w-5 h-5" />
-                </div>
-                <h4 className="text-xs sm:text-sm font-bold text-white">
-                  Você ainda não escreveu nenhuma resenha
-                </h4>
-                <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Avalie e compartilhe sua visão sobre os animes da sua lista com a comunidade!
-                </p>
-                {isOwner && (
-                  <button
-                    type="button"
-                    onClick={() => setIsWriteReviewOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs transition-all shadow-sm cursor-pointer active:scale-95"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Escrever Minha Primeira Resenha</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="p-8 rounded-xl bg-[#0c0e15] border border-white/10 text-center space-y-2 shadow-md">
-                <MessageSquare className="w-8 h-8 text-slate-600 mx-auto" />
-                <h4 className="text-xs sm:text-sm font-bold text-slate-300">
-                  Nenhuma resenha disponível no momento
-                </h4>
-                <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                  Clique no botão de recarregar ou compartilhe sua própria resenha!
-                </p>
-              </div>
-            )
+          {/* Lista aberta de resenhas separadas apenas por linha fina */}
+          {feedSubFilter === 'friends' && isLoadingFriendsFeed ? (
+            <div className="px-4 py-12 text-center text-xs text-neutral-500">
+              Carregando resenhas dos seus amigos...
+            </div>
+          ) : displayedFeedReviews.length === 0 ? (
+            <div className="px-6 py-14 text-center space-y-2">
+              <MessageSquare className="w-7 h-7 text-neutral-600 mx-auto" />
+              <h4 className="text-sm font-bold text-neutral-200">
+                {feedSubFilter === 'friends'
+                  ? selectedFriendUid
+                    ? 'Este amigo ainda não publicou resenhas'
+                    : 'Nenhuma resenha dos seus amigos ainda'
+                  : 'Nenhuma resenha disponível no momento'}
+              </h4>
+              <p className="text-xs text-neutral-500 max-w-xs mx-auto">
+                {feedSubFilter === 'friends'
+                  ? 'Todas as resenhas salvas pelos amigos que você segue aparecem aqui.'
+                  : 'Toque no botão de atualizar ou escreva sua própria análise.'}
+              </p>
+            </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="divide-y divide-white/10">
               {displayedFeedReviews.map((rev) => {
                 const isMine = checkIsMyReview(rev);
                 const hasSpoiler = rev.hasSpoilers;
@@ -1607,9 +1777,9 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                 const currentLikes = reviewLikesCount[rev.id] ?? (rev.likesCount || 0);
                 const displayContent = (isExternal && translatedContents[rev.id]) ? translatedContents[rev.id] : rev.content;
                 const isTranslating = Boolean(isExternal && translatingIds[rev.id]);
-                const hasMoreContent = displayContent.length > 120;
+                const hasMoreContent = displayContent.length > 140;
+                const sourceLabel = rev.source === 'mal' ? 'MAL' : rev.source === 'anilist' ? 'AniList' : 'WAnime';
 
-                // Procura anime na coleção do usuário caso queira abrir detalhes
                 const matchedAnime = animes.find(
                   (a) =>
                     String(a.id) === String(rev.animeId) ||
@@ -1617,26 +1787,26 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                 );
 
                 return (
-                  <div
+                  <article
                     key={rev.id}
                     data-review-id={rev.id}
                     ref={(el) => {
                       reviewCardRefs.current[rev.id] = el;
                     }}
-                    className="p-3 sm:p-3.5 rounded-2xl bg-[#0c0e15] border border-white/10 hover:border-white/20 transition-all shadow-md space-y-2.5"
+                    className="px-4 sm:px-6 py-4 space-y-2.5"
                   >
-                    {/* Linha 1: Autor, Origem, Data, Nota e Exclusão */}
+                    {/* Autor + metadados quietos sem pills + nota */}
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {/* Avatar do Autor */}
-                        <div
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <button
+                          type="button"
                           onClick={() => {
-                            if (rev.source === 'wanime' && rev.userNick) {
-                              handleVisitUser(rev.userNick);
+                            if (rev.source === 'wanime' && (rev.userId || rev.userNick)) {
+                              handleVisitUser(rev.userId || rev.userNick || '');
                             }
                           }}
-                          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full overflow-hidden bg-neutral-900 border border-white/15 shrink-0 ${
-                            rev.source === 'wanime' ? 'cursor-pointer hover:border-amber-400' : ''
+                          className={`w-8 h-8 rounded-full overflow-hidden bg-neutral-900 shrink-0 ${
+                            rev.source === 'wanime' ? 'cursor-pointer' : 'cursor-default'
                           }`}
                         >
                           {rev.userAvatarUrl ? (
@@ -1651,58 +1821,44 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                               {rev.userDisplayName.slice(0, 2).toUpperCase()}
                             </div>
                           )}
-                        </div>
+                        </button>
 
-                        {/* Nome do Autor e Selo da Origem */}
-                        <div className="min-w-0 flex items-center gap-1.5 flex-wrap">
-                          <span
-                            onClick={() => {
-                              if (rev.source === 'wanime' && rev.userNick) {
-                                handleVisitUser(rev.userNick);
-                              }
-                            }}
-                            className={`text-xs font-bold text-white truncate max-w-[120px] sm:max-w-[170px] ${
-                              rev.source === 'wanime' ? 'cursor-pointer hover:text-amber-300' : ''
-                            }`}
-                          >
-                            {rev.userDisplayName}
-                          </span>
-
-                          {/* Selo de Origem Compacto */}
-                          {rev.source === 'mal' ? (
-                            <span className="px-1.5 py-0.2 rounded-md bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[9px] font-black uppercase tracking-wider shrink-0">
-                              MAL
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-xs">
+                            <span
+                              onClick={() => {
+                                if (rev.source === 'wanime' && (rev.userId || rev.userNick)) {
+                                  handleVisitUser(rev.userId || rev.userNick || '');
+                                }
+                              }}
+                              className={`font-bold text-white truncate max-w-[140px] sm:max-w-[200px] ${
+                                rev.source === 'wanime' ? 'cursor-pointer hover:text-amber-300' : ''
+                              }`}
+                            >
+                              {rev.userDisplayName}
                             </span>
-                          ) : rev.source === 'anilist' ? (
-                            <span className="px-1.5 py-0.2 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-black uppercase tracking-wider shrink-0">
-                              AniList
+                            <span className="text-neutral-600" aria-hidden="true">·</span>
+                            <span className={rev.source === 'wanime' ? 'text-amber-400/90 font-medium' : 'text-neutral-500'}>
+                              {sourceLabel}
                             </span>
-                          ) : (
-                            <span className="px-1.5 py-0.2 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[9px] font-black uppercase tracking-wider shrink-0">
-                              WAnime
-                            </span>
-                          )}
-
-                          <span className="text-[10px] text-slate-500 shrink-0">
-                            • {formatTimeAgo(rev.createdAt)}
-                          </span>
+                            <span className="text-neutral-600" aria-hidden="true">·</span>
+                            <span className="text-neutral-500 shrink-0">{formatTimeAgo(rev.createdAt)}</span>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Lado Direito: Nota e Lixeira se for dono */}
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-400/10 border border-amber-400/30 text-amber-400 text-xs font-black">
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-amber-400 text-xs font-black tabular-nums">
                           <Star className="w-3 h-3 fill-amber-400" />
-                          <span>{Number(rev.rating).toFixed(1)}</span>
-                        </div>
+                          {Number(rev.rating).toFixed(1)}
+                        </span>
 
-                        {/* Botão de Excluir da Minha Resenha */}
                         {isMine && (
                           <button
                             type="button"
                             title="Excluir minha resenha"
                             onClick={() => setReviewToDelete(rev)}
-                            className="p-1 rounded-lg text-slate-500 hover:text-red-400 hover:bg-red-500/10 border border-transparent hover:border-red-500/20 transition-all cursor-pointer active:scale-95"
+                            className="p-1 text-neutral-500 hover:text-red-400 transition-colors cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1710,21 +1866,11 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Linha 2: Pôster integrado com Título e Frase Curta (Clicável para abrir modal com resenha completa) */}
+                    {/* Capa + título + texto diretamente no fundo preto */}
                     <div
-                      onClick={() => {
-                        if (hasMoreContent) {
-                          setSelectedFullReview(rev);
-                        }
-                      }}
-                      className={`flex items-start gap-2.5 sm:gap-3 bg-black/40 border border-white/5 rounded-xl p-2 sm:p-2.5 transition-all ${
-                        hasMoreContent
-                          ? 'cursor-pointer hover:border-amber-400/30 hover:bg-white/[0.02]'
-                          : ''
-                      }`}
-                      title={hasMoreContent ? 'Clique para ler a resenha completa' : undefined}
+                      onClick={() => setSelectedFullReview(rev)}
+                      className="flex items-start gap-3 cursor-pointer group"
                     >
-                      {/* Pôster Miniatura Compacto */}
                       <div
                         onClick={(e) => {
                           if (matchedAnime && onOpenAnimeDetail) {
@@ -1732,10 +1878,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                             onOpenAnimeDetail(matchedAnime);
                           }
                         }}
-                        className={`w-12 sm:w-14 h-16 sm:h-20 rounded-lg overflow-hidden bg-neutral-900 border border-white/10 shrink-0 ${
-                          matchedAnime ? 'cursor-pointer hover:border-amber-400/60' : ''
-                        } transition-all relative shadow-sm`}
-                        title={matchedAnime ? `Ver detalhes de ${rev.animeTitle}` : rev.animeTitle}
+                        className="w-14 h-20 rounded-lg overflow-hidden bg-neutral-900 shrink-0"
                       >
                         {rev.animeCoverUrl ? (
                           <img
@@ -1748,58 +1891,42 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                             }}
                           />
                         ) : (
-                          <div className="w-full h-full flex flex-col items-center justify-center p-1 text-slate-500">
-                            <Film className="w-4 h-4 text-slate-600" />
+                          <div className="w-full h-full flex items-center justify-center text-neutral-600">
+                            <Film className="w-4 h-4" />
                           </div>
                         )}
                       </div>
 
-                      {/* Título do Anime e Frase Curta da Resenha */}
                       <div className="flex-1 min-w-0 space-y-1">
-                        <h4
-                          onClick={(e) => {
-                            if (matchedAnime && onOpenAnimeDetail) {
-                              e.stopPropagation();
-                              onOpenAnimeDetail(matchedAnime);
-                            }
-                          }}
-                          className={`text-xs sm:text-sm font-black text-white ${
-                            matchedAnime ? 'hover:text-amber-300 cursor-pointer' : ''
-                          } transition-colors truncate leading-tight`}
-                        >
+                        <h4 className="text-sm font-bold text-white group-hover:text-amber-300 transition-colors truncate">
                           {rev.animeTitle}
                         </h4>
 
                         {hasSpoiler && !isSpoilerRevealed ? (
-                          <div
+                          <button
+                            type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               toggleSpoiler(rev.id);
                             }}
-                            className="p-1.5 rounded-lg bg-amber-500/10 border border-amber-500/25 flex items-center justify-between cursor-pointer hover:bg-amber-500/15 transition-all text-[11px]"
+                            className="inline-flex items-center gap-1.5 text-xs text-amber-300 font-medium hover:text-amber-200 cursor-pointer"
                           >
-                            <span className="text-amber-300 font-medium flex items-center gap-1">
-                              <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
-                              Contém spoilers
-                            </span>
-                            <span className="text-[10px] text-amber-400 font-bold underline ml-1">
-                              Revelar
-                            </span>
-                          </div>
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Contém spoilers · Revelar</span>
+                          </button>
                         ) : (
-                          <div>
+                          <div className="space-y-1">
                             {isTranslating && (
-                              <span className="inline-block text-[10px] font-semibold text-sky-400 mb-0.5">
+                              <span className="block text-[10px] font-semibold text-sky-400">
                                 Traduzindo...
                               </span>
                             )}
-                            <p className="text-xs text-slate-300 leading-snug line-clamp-3">
-                              {displayContent.slice(0, 120)}
-                              {hasMoreContent ? '...' : ''}
+                            <p className="text-xs sm:text-[13px] text-neutral-300 leading-relaxed line-clamp-3">
+                              {displayContent}
                             </p>
                             {hasMoreContent && (
-                              <span className="inline-block text-[10px] font-bold text-amber-400 hover:text-amber-300 mt-1">
-                                Ler resenha completa →
+                              <span className="inline-block text-[11px] font-semibold text-amber-400 group-hover:text-amber-300">
+                                Ler completa →
                               </span>
                             )}
                           </div>
@@ -1807,14 +1934,14 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Linha 3: Rodapé com Ação de Curtir real (WAnime) ou contagem oficial (AniList/MAL) */}
-                    <div className="flex items-center justify-between pt-0.5">
+                    {/* Curtir */}
+                    <div className="flex items-center pl-[68px]">
                       {isExternal ? (
                         <span
                           title={`Curtidas oficiais do ${rev.source === 'mal' ? 'MyAnimeList' : 'AniList'} (somente visualização)`}
-                          className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/[0.03] border border-white/5 text-slate-400"
+                          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-neutral-500 tabular-nums"
                         >
-                          <Heart className="w-3 h-3" />
+                          <Heart className="w-3.5 h-3.5" />
                           <span>{currentLikes}</span>
                         </span>
                       ) : (
@@ -1822,18 +1949,16 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                           type="button"
                           disabled={likingReviewIds.has(rev.id)}
                           onClick={() => handleToggleLike(rev)}
-                          className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold transition-all cursor-pointer select-none disabled:opacity-60 ${
-                            isLiked
-                              ? 'bg-rose-500/20 border border-rose-500/40 text-rose-300'
-                              : 'bg-white/[0.03] hover:bg-white/[0.08] border border-white/5 text-slate-400 hover:text-white'
+                          className={`inline-flex items-center gap-1.5 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50 tabular-nums ${
+                            isLiked ? 'text-rose-400' : 'text-neutral-500 hover:text-white'
                           }`}
                         >
-                          <Heart className={`w-3 h-3 ${isLiked ? 'fill-rose-400 text-rose-400' : ''}`} />
+                          <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-rose-400 text-rose-400' : ''}`} />
                           <span>{currentLikes}</span>
                         </button>
                       )}
                     </div>
-                  </div>
+                  </article>
                 );
               })}
             </div>
@@ -1841,11 +1966,9 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* ABA 3: AMIGOS & CONEXÕES (EXPERIÊNCIA SOCIAL PRETO PROFUNDO & FLUTUANTE) */}
-      {/* ========================================================================= */}
-      {activeMainTab === 'friends' && (
-        <div className="space-y-5 animate-in fade-in duration-200">
+      {/* ABA D: AMIGOS & CONEXÕES */}
+      {profileSectionTab === 'friends' && (
+        <div className="px-3 sm:px-6 pt-4 space-y-5 animate-in fade-in duration-200">
           {/* BARRA DE ENTRADA / RADAR FLUTUANTE NO PRETO PURO */}
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -2526,207 +2649,219 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
             userAvatarUrl={profile?.customAvatarUrl}
             onReviewCreated={(newRev) => {
               setCurrentReviews((prev) => [newRev, ...prev.filter((r) => r.id !== newRev.id)]);
+              if (!isVisiting) {
+                setProfileUserReviews((prev) => [newRev, ...prev.filter((r) => r.id !== newRev.id)]);
+              }
               if (onReviewCreated) onReviewCreated(newRev);
             }}
           />
+        </>
+      )}
 
-          {/* Modal de Confirmação de Exclusão de Resenha */}
-          {reviewToDelete && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-              <div className="w-full max-w-md bg-[#0a0a0f] border border-red-500/30 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
-                <div className="flex items-center gap-3">
-                  <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 shrink-0">
-                    <Trash2 className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-black text-white">Excluir Resenha?</h3>
-                    <p className="text-xs text-slate-400">Esta ação não pode ser revertida</p>
-                  </div>
-                </div>
-
-                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-                  Tem certeza que deseja apagar permanentemente sua resenha sobre{' '}
-                  <strong className="text-white font-bold">{reviewToDelete.animeTitle}</strong>?
-                </p>
-
-                {deleteReviewError && (
-                  <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                    <span>{deleteReviewError}</span>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-end gap-2.5 pt-2">
-                  <button
-                    type="button"
-                    disabled={isDeletingReview}
-                    onClick={() => {
-                      setDeleteReviewError(null);
-                      setReviewToDelete(null);
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isDeletingReview}
-                    onClick={handleConfirmDeleteReview}
-                    className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-xs transition-all shadow-lg shadow-red-600/20 cursor-pointer active:scale-95 disabled:opacity-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>{isDeletingReview ? 'Excluindo...' : 'Sim, Excluir Resenha'}</span>
-                  </button>
-                </div>
+      {/* Modal de Confirmação de Exclusão de Resenha */}
+      {reviewToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
+          <div className="w-full max-w-md bg-[#0a0a0f] border border-red-500/30 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/30 text-red-400 shrink-0">
+                <Trash2 className="w-6 h-6" />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-white">Excluir Resenha?</h3>
+                <p className="text-xs text-slate-400">Esta ação não pode ser revertida</p>
               </div>
             </div>
-          )}
 
-          {/* Modal de Leitura Completa da Resenha */}
-          {selectedFullReview && (
-            <div
-              className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in"
-              onClick={() => setSelectedFullReview(null)}
-            >
-              <div
-                className="w-full max-w-xl max-h-[85vh] bg-[#0c0e15] border border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95"
-                onClick={(e) => e.stopPropagation()}
+            <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+              Tem certeza que deseja apagar permanentemente sua resenha sobre{' '}
+              <strong className="text-white font-bold">{reviewToDelete.animeTitle}</strong>?
+            </p>
+
+            {deleteReviewError && (
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{deleteReviewError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={isDeletingReview}
+                onClick={() => {
+                  setDeleteReviewError(null);
+                  setReviewToDelete(null);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
               >
-                {/* Header do Modal */}
-                <div className="p-3.5 sm:p-4 border-b border-white/10 flex items-center justify-between gap-3 bg-black/40">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-10 h-14 rounded-lg overflow-hidden bg-neutral-900 border border-white/10 shrink-0 shadow-sm">
-                      {selectedFullReview.animeCoverUrl ? (
-                        <img
-                          src={selectedFullReview.animeCoverUrl}
-                          alt={selectedFullReview.animeTitle}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-slate-600">
-                          <Film className="w-4 h-4" />
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="text-sm sm:text-base font-black text-white truncate leading-tight">
-                        {selectedFullReview.animeTitle}
-                      </h3>
-                      <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-                        <span className="text-xs font-bold text-slate-300">
-                          {selectedFullReview.userDisplayName}
-                        </span>
-                        {selectedFullReview.source === 'mal' ? (
-                          <span className="px-1.5 py-0.2 rounded-md bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[9px] font-black uppercase">
-                            MAL
-                          </span>
-                        ) : selectedFullReview.source === 'anilist' ? (
-                          <span className="px-1.5 py-0.2 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-black uppercase">
-                            AniList
-                          </span>
-                        ) : (
-                          <span className="px-1.5 py-0.2 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[9px] font-black uppercase">
-                            WAnime
-                          </span>
-                        )}
-                        <span className="text-[10px] text-slate-500">
-                          • {formatTimeAgo(selectedFullReview.createdAt)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingReview}
+                onClick={handleConfirmDeleteReview}
+                className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-black text-xs transition-all shadow-lg shadow-red-600/20 cursor-pointer active:scale-95 disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeletingReview ? 'Excluindo...' : 'Sim, Excluir Resenha'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <div className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-400/10 border border-amber-400/30 text-amber-400 text-xs font-black">
-                      <Star className="w-3.5 h-3.5 fill-amber-400" />
-                      <span>{Number(selectedFullReview.rating).toFixed(1)}</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedFullReview(null)}
-                      className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-all cursor-pointer"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Corpo do Texto Completo com scroll suave exclusivamente vertical */}
-                <div className="p-4 sm:p-5 overflow-y-auto overflow-x-hidden space-y-3 flex-1 select-text w-full max-w-full">
-                  {selectedFullReview.hasSpoilers && !revealedSpoilers[selectedFullReview.id] ? (
-                    <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-2 text-center">
-                      <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto" />
-                      <h4 className="text-xs font-bold text-amber-300">Esta resenha contém revelações do enredo (Spoilers)</h4>
-                      <button
-                        type="button"
-                        onClick={() => toggleSpoiler(selectedFullReview.id)}
-                        className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs cursor-pointer hover:bg-amber-300"
-                      >
-                        Revelar Resenha Completa
-                      </button>
-                    </div>
+      {/* Modal de Leitura Completa da Resenha (disponível no próprio perfil e no perfil de amigos) */}
+      {selectedFullReview && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in"
+          onClick={() => setSelectedFullReview(null)}
+        >
+          <div
+            className="w-full max-w-xl max-h-[85vh] bg-[#0c0e15] border border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header do Modal */}
+            <div className="p-3.5 sm:p-4 border-b border-white/10 flex items-center justify-between gap-3 bg-black/40">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-14 rounded-lg overflow-hidden bg-neutral-900 border border-white/10 shrink-0 shadow-sm">
+                  {selectedFullReview.animeCoverUrl ? (
+                    <img
+                      src={selectedFullReview.animeCoverUrl}
+                      alt={selectedFullReview.animeTitle}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
                   ) : (
-                    <div className="space-y-2">
-                      {(selectedFullReview.source === 'anilist' || selectedFullReview.source === 'mal') && translatingIds[selectedFullReview.id] && (
-                        <span className="inline-block text-[11px] font-semibold text-sky-400">
-                          Traduzindo resenha completa...
-                        </span>
-                      )}
-                      <div className="break-words [overflow-wrap:anywhere] [word-break:break-word] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm text-slate-200 w-full max-w-full overflow-hidden">
-                        {((selectedFullReview.source === 'anilist' || selectedFullReview.source === 'mal') && translatedContents[selectedFullReview.id])
-                          ? translatedContents[selectedFullReview.id]
-                          : selectedFullReview.content}
-                      </div>
+                    <div className="w-full h-full flex items-center justify-center text-slate-600">
+                      <Film className="w-4 h-4" />
                     </div>
                   )}
                 </div>
-
-                {/* Footer do Modal */}
-                <div className="p-3 border-t border-white/10 flex items-center justify-between bg-black/40">
-                  {selectedFullReview.source === 'anilist' || selectedFullReview.source === 'mal' ? (
-                    <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/[0.04] text-slate-400">
-                      <Heart className="w-3.5 h-3.5" />
-                      <span>{reviewLikesCount[selectedFullReview.id] ?? (selectedFullReview.likesCount || 0)}</span>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-black text-white truncate leading-tight">
+                    {selectedFullReview.animeTitle}
+                  </h3>
+                  <div className="flex items-center gap-1.5 mt-0.5 text-xs text-neutral-400">
+                    <span className="font-semibold text-neutral-200 truncate">
+                      {selectedFullReview.userDisplayName}
                     </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={likingReviewIds.has(selectedFullReview.id)}
-                      onClick={() => handleToggleLike(selectedFullReview)}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer disabled:opacity-60 ${
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {selectedFullReview.source === 'mal'
+                        ? 'MAL'
+                        : selectedFullReview.source === 'anilist'
+                          ? 'AniList'
+                          : 'WAnime'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="shrink-0">{formatTimeAgo(selectedFullReview.createdAt)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1 text-amber-400 text-xs font-black tabular-nums">
+                  <Star className="w-3.5 h-3.5 fill-amber-400" />
+                  <span>{Number(selectedFullReview.rating).toFixed(1)}</span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedFullReview(null)}
+                  className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-all cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Corpo do Texto Completo com scroll suave exclusivamente vertical */}
+            <div className="p-4 sm:p-5 overflow-y-auto overflow-x-hidden space-y-3 flex-1 select-text w-full max-w-full">
+              {selectedFullReview.hasSpoilers && !revealedSpoilers[selectedFullReview.id] ? (
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/25 space-y-2 text-center">
+                  <AlertTriangle className="w-6 h-6 text-amber-400 mx-auto" />
+                  <h4 className="text-xs font-bold text-amber-300">Esta resenha contém revelações do enredo (Spoilers)</h4>
+                  <button
+                    type="button"
+                    onClick={() => toggleSpoiler(selectedFullReview.id)}
+                    className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-black text-xs cursor-pointer hover:bg-amber-300"
+                  >
+                    Revelar Resenha Completa
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {(selectedFullReview.source === 'anilist' || selectedFullReview.source === 'mal') && translatingIds[selectedFullReview.id] && (
+                    <span className="inline-block text-[11px] font-semibold text-sky-400">
+                      Traduzindo resenha completa...
+                    </span>
+                  )}
+                  <div className="break-words [overflow-wrap:anywhere] [word-break:break-word] whitespace-pre-wrap leading-relaxed text-xs sm:text-sm text-slate-200 w-full max-w-full overflow-hidden">
+                    {((selectedFullReview.source === 'anilist' || selectedFullReview.source === 'mal') && translatedContents[selectedFullReview.id])
+                      ? translatedContents[selectedFullReview.id]
+                      : selectedFullReview.content}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer do Modal */}
+            <div className="p-3 border-t border-white/10 flex items-center justify-between bg-black/40">
+              <div className="flex items-center gap-2">
+                {selectedFullReview.source === 'anilist' || selectedFullReview.source === 'mal' ? (
+                  <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/[0.04] text-slate-400 tabular-nums">
+                    <Heart className="w-3.5 h-3.5" />
+                    <span>{reviewLikesCount[selectedFullReview.id] ?? (selectedFullReview.likesCount || 0)}</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={likingReviewIds.has(selectedFullReview.id)}
+                    onClick={() => handleToggleLike(selectedFullReview)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer disabled:opacity-60 tabular-nums ${
+                      (likedReviews[selectedFullReview.id] !== undefined
+                        ? likedReviews[selectedFullReview.id]
+                        : Boolean(auth.currentUser?.uid && selectedFullReview.likedBy?.includes(auth.currentUser.uid)))
+                        ? 'bg-rose-500/20 border border-rose-500/40 text-rose-300'
+                        : 'bg-white/[0.04] hover:bg-white/10 text-slate-300'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-3.5 h-3.5 ${
                         (likedReviews[selectedFullReview.id] !== undefined
                           ? likedReviews[selectedFullReview.id]
                           : Boolean(auth.currentUser?.uid && selectedFullReview.likedBy?.includes(auth.currentUser.uid)))
-                          ? 'bg-rose-500/20 border border-rose-500/40 text-rose-300'
-                          : 'bg-white/[0.04] hover:bg-white/10 text-slate-300'
+                          ? 'fill-rose-400 text-rose-400'
+                          : ''
                       }`}
-                    >
-                      <Heart
-                        className={`w-3.5 h-3.5 ${
-                          (likedReviews[selectedFullReview.id] !== undefined
-                            ? likedReviews[selectedFullReview.id]
-                            : Boolean(auth.currentUser?.uid && selectedFullReview.likedBy?.includes(auth.currentUser.uid)))
-                            ? 'fill-rose-400 text-rose-400'
-                            : ''
-                        }`}
-                      />
-                      <span>{reviewLikesCount[selectedFullReview.id] ?? (selectedFullReview.likesCount || 0)}</span>
-                    </button>
-                  )}
+                    />
+                    <span>{reviewLikesCount[selectedFullReview.id] ?? (selectedFullReview.likesCount || 0)}</span>
+                  </button>
+                )}
 
+                {checkIsMyReview(selectedFullReview) && (
                   <button
                     type="button"
-                    onClick={() => setSelectedFullReview(null)}
-                    className="px-4 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition-all cursor-pointer"
+                    onClick={() => setReviewToDelete(selectedFullReview)}
+                    title="Excluir minha resenha"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-neutral-400 hover:text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer"
                   >
-                    Fechar
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Excluir</span>
                   </button>
-                </div>
+                )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setSelectedFullReview(null)}
+                className="px-4 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition-all cursor-pointer"
+              >
+                Fechar
+              </button>
             </div>
-          )}
-        </>
+          </div>
+        </div>
       )}
 
       {/* Modal Ver Todas as Insígnias (5 slots de capacidade máxima) */}

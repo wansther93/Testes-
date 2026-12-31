@@ -661,6 +661,98 @@ export async function getRecentReviews(animeId?: string | number, forceRefresh =
 }
 
 /**
+ * Converte um documento Firestore de anime_reviews para CommunityReview
+ */
+function mapFirestoreReviewDoc(docSnap: { id: string; data: () => any }): CommunityReview {
+  const data = docSnap.data();
+  const createdAt =
+    data.createdAt instanceof Timestamp
+      ? data.createdAt.toDate().toISOString()
+      : data.createdAt || new Date().toISOString();
+
+  return {
+    id: docSnap.id,
+    userId: data.userId || '',
+    userDisplayName: data.userDisplayName || 'Usuário',
+    userAvatarUrl: data.userAvatarUrl || '',
+    userNick: data.userNick || '',
+    animeId: data.animeId || '',
+    animeTitle: data.animeTitle || '',
+    animeCoverUrl: data.animeCoverUrl || '',
+    rating: Number(data.rating) || 0,
+    content: data.content || '',
+    hasSpoilers: Boolean(data.hasSpoilers),
+    createdAt,
+    likesCount: Number(data.likesCount) || 0,
+    likedBy: Array.isArray(data.likedBy) ? data.likedBy : [],
+    source: 'wanime',
+  };
+}
+
+/**
+ * Busca TODAS as resenhas salvas de um usuário específico no Firestore (sem cortar em 20 e sem misturar APIs externas).
+ * Usa where('userId', '==', uid) sem orderBy composto para funcionar sem necessidade de índice manual.
+ */
+export async function getUserReviews(userId: string, maxLimit = 150): Promise<CommunityReview[]> {
+  const cleanUid = (userId || '').trim();
+  if (!cleanUid || !db) return [];
+
+  try {
+    const reviewsCol = collection(db, 'anime_reviews');
+    const q = query(reviewsCol, where('userId', '==', cleanUid), limit(maxLimit));
+    const snapshot = await getDocs(q);
+    if (snapshot.empty) return [];
+
+    return snapshot.docs
+      .map(mapFirestoreReviewDoc)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch (err) {
+    console.warn('Erro ao buscar resenhas do usuário no Firestore:', err);
+    return [];
+  }
+}
+
+/**
+ * Busca resenhas salvas de vários amigos no Firestore em lotes de até 30 UIDs (limite do operador 'in').
+ */
+export async function getReviewsByUserIds(
+  userIds: string[],
+  maxPerBatch = 150
+): Promise<CommunityReview[]> {
+  const uniqueIds = Array.from(
+    new Set(userIds.map((id) => (id || '').trim()).filter((id) => id.length > 0))
+  );
+  if (uniqueIds.length === 0 || !db) return [];
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < uniqueIds.length; i += 30) {
+    chunks.push(uniqueIds.slice(i, i + 30));
+  }
+
+  const map = new Map<string, CommunityReview>();
+  const reviewsCol = collection(db, 'anime_reviews');
+
+  await Promise.allSettled(
+    chunks.map(async (chunk) => {
+      try {
+        const q = query(reviewsCol, where('userId', 'in', chunk), limit(maxPerBatch));
+        const snapshot = await getDocs(q);
+        snapshot.forEach((docSnap) => {
+          const rev = mapFirestoreReviewDoc(docSnap);
+          map.set(rev.id, rev);
+        });
+      } catch (err) {
+        console.warn('Erro ao buscar lote de resenhas de amigos:', err);
+      }
+    })
+  );
+
+  return Array.from(map.values()).sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
+
+/**
  * Lê reviews salvas em cache local do próprio usuário
  */
 function getLocalReviews(): CommunityReview[] {
