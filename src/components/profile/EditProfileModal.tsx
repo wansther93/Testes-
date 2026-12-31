@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useBackLayer } from '../../hooks/useBackNavigation';
+import { useSwipeToClose } from '../../hooks/useSwipeToClose';
 import {
   X,
   Camera,
@@ -77,6 +78,11 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   useBackLayer(isOpen, onClose);
   useBackLayer(isOpen && showDeleteConfirm, () => setShowDeleteConfirm(false));
 
+  const { sheetStyle, backdropStyle, dragHandleProps } = useSwipeToClose({
+    isOpen,
+    onClose,
+  });
+
   if (!isOpen) return null;
 
   // Lida com upload de avatar via input file com compressão automática
@@ -116,8 +122,8 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
     try {
       await onSave({
         publicUsername: displayName.trim(),
-        customAvatarUrl: customAvatarUrl.trim() || undefined,
-        customBannerUrl: customBannerUrl.trim() || undefined,
+        customAvatarUrl: customAvatarUrl.trim(),
+        customBannerUrl: customBannerUrl.trim(),
         publicBio: bio.trim(),
         honoraryTitle: selectedTitle.trim() || undefined,
         isPublicList: true,
@@ -133,29 +139,35 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
   return (
     <div
+      style={backdropStyle}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
+        style={sheetStyle}
         className="w-full sm:max-w-lg bg-[#09090b] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Alça sutil no mobile */}
-        <div className="flex justify-center pt-2.5 sm:hidden bg-[#09090b]">
-          <div className="w-10 h-1 rounded-full bg-white/15" />
-        </div>
+        {/* Cabeçalho + Alça arrastável para baixo no mobile */}
+        <div
+          {...dragHandleProps}
+          className="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing bg-[#09090b]"
+        >
+          <div className="flex justify-center pt-2.5 sm:hidden">
+            <div className="w-10 h-1 rounded-full bg-white/20" />
+          </div>
 
-        {/* Topo limpo */}
-        <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
-          <h3 className="text-base font-bold text-white tracking-tight">Editar perfil</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between">
+            <h3 className="text-base font-bold text-white tracking-tight">Editar perfil</h3>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar"
+              className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Formulário aberto, sem caixas aninhadas */}

@@ -147,7 +147,7 @@ export const CardPersonalizerModal: React.FC<CardPersonalizerModalProps> = ({
         honoraryTitle,
         publicBio: bio,
         quote,
-        customBannerUrl: bannerUrl || undefined,
+        customBannerUrl: bannerUrl.trim(),
         featuredBadges,
         honorPillars: pillars,
       });

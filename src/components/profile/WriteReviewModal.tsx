@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useBackLayer } from '../../hooks/useBackNavigation';
+import { useSwipeToClose } from '../../hooks/useSwipeToClose';
 import { X, Star, Search, AlertTriangle, Send, CheckCircle2, Film } from 'lucide-react';
 import { STATUS_CONFIG, type Anime } from '../../types';
 import { submitAnimeReview, type CommunityReview } from '../../services/communityService';
@@ -66,6 +67,11 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
   }, [isOpen]);
 
   useBackLayer(isOpen, onClose);
+
+  const { sheetStyle, backdropStyle, dragHandleProps } = useSwipeToClose({
+    isOpen,
+    onClose,
+  });
 
   // Busca local estrita sobre a lista salva do usuário (sem acento e multi-campo)
   const filteredAnimes = useMemo(() => {
@@ -146,32 +152,38 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
 
   return (
     <div
+      style={backdropStyle}
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
+        style={sheetStyle}
         className="w-full sm:max-w-lg bg-[#09090b] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Alça sutil no mobile */}
-        <div className="flex justify-center pt-2.5 sm:hidden bg-[#09090b]">
-          <div className="w-10 h-1 rounded-full bg-white/15" />
-        </div>
-
-        {/* Topo */}
-        <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
-          <div>
-            <h3 className="text-base font-bold text-white tracking-tight">Escrever resenha</h3>
-            <p className="text-xs text-neutral-400">Avalie um anime da sua lista</p>
+        {/* Cabeçalho + Alça arrastável para baixo no mobile */}
+        <div
+          {...dragHandleProps}
+          className="shrink-0 touch-none select-none cursor-grab active:cursor-grabbing bg-[#09090b]"
+        >
+          <div className="flex justify-center pt-2.5 sm:hidden">
+            <div className="w-10 h-1 rounded-full bg-white/20" />
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+
+          <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-white tracking-tight">Escrever resenha</h3>
+              <p className="text-xs text-neutral-400">Avalie um anime da sua lista</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar"
+              className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Mensagem de erro inline */}

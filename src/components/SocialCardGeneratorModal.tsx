@@ -87,6 +87,8 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
   avatarUrl,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
+  const previewContainerRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
   const [isExporting, setIsExporting] = useState(false);
   const [copiedSuccess, setCopiedSuccess] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
@@ -97,6 +99,35 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
   const [safeAvatarUrl, setSafeAvatarUrl] = useState<string>('');
   const [safeCoverMap, setSafeCoverMap] = useState<Record<string, string>>({});
   const [isPreloading, setIsPreloading] = useState(true);
+
+  const CARD_WIDTH = 360;
+  const CARD_HEIGHT = 640;
+
+  // Escala a prévia automaticamente para caber inteira na tela (celular e PC) sem precisar rolar
+  useEffect(() => {
+    if (!isOpen) return;
+    const el = previewContainerRef.current;
+    if (!el) return;
+
+    const updateScale = () => {
+      const style = window.getComputedStyle(el);
+      const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const availW = Math.max(160, el.clientWidth - padX);
+      const availH = Math.max(240, el.clientHeight - padY);
+      const next = Math.min(1, availW / CARD_WIDTH, availH / CARD_HEIGHT);
+      setPreviewScale(Number.isFinite(next) && next > 0 ? next : 1);
+    };
+
+    updateScale();
+    const ro = new ResizeObserver(updateScale);
+    ro.observe(el);
+    window.addEventListener('resize', updateScale);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateScale);
+    };
+  }, [isOpen]);
 
   // Verificação de privilégios de Admin via flag protegida do perfil
   const isDevAdmin = useMemo(() => {
@@ -296,7 +327,9 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
         skipFonts: true,
         fontEmbedCSS: '',
         cacheBust: true,
-        pixelRatio: 2.25, // Gera imagem de ~1080x1920 nítida
+        pixelRatio: 3, // Gera imagem exata de 1080x1920 nítida para Stories
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
         quality: 0.98,
       };
 
@@ -331,7 +364,9 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
         skipFonts: true,
         fontEmbedCSS: '',
         cacheBust: true,
-        pixelRatio: 2.25,
+        pixelRatio: 3,
+        width: CARD_WIDTH,
+        height: CARD_HEIGHT,
         quality: 0.98,
       };
 
@@ -366,11 +401,11 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-200 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-200 overflow-hidden"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg bg-black border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col my-auto pointer-events-auto max-h-[92vh]"
+        className="w-full max-w-lg h-[92dvh] max-h-[820px] bg-black border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col pointer-events-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header do Modal */}
@@ -401,344 +436,357 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
           </button>
         </div>
 
-        {/* Corpo do Modal com Visualizador com Rolagem Fluída de Ponta a Ponta */}
-        <div className="p-3 sm:p-5 flex flex-col items-center flex-1 overflow-y-auto overscroll-contain bg-black/50 scroll-smooth">
-          {/* Card Preview Container com proporção estrita 9:16 (504px x 896px no DOM de captura) */}
-          <div className="relative w-full max-w-[360px] sm:max-w-[390px] shadow-[0_0_50px_rgba(0,0,0,0.9)] rounded-3xl overflow-hidden border border-white/15 my-auto shrink-0 mb-4">
-            
-            {/* O Elemento Real que é fotografado pelo html-to-image */}
+        {/* Corpo do Modal com Prévia Ajustada à Tela (sem precisar rolar para ver tudo) */}
+        <div
+          ref={previewContainerRef}
+          className="p-3 sm:p-4 flex items-center justify-center flex-1 min-h-0 overflow-hidden bg-black/50"
+        >
+          {/* Container escalado com proporção exata 9:16 */}
+          <div
+            className="relative shadow-[0_0_50px_rgba(0,0,0,0.9)] rounded-3xl overflow-hidden border border-white/15 shrink-0"
+            style={{
+              width: `${CARD_WIDTH * previewScale}px`,
+              height: `${CARD_HEIGHT * previewScale}px`,
+            }}
+          >
+            {/* O Elemento Real (360x640) fotografado pelo html-to-image sem corte nem distorção */}
             <div
-              ref={cardRef}
-              className="w-full bg-[#030305] text-slate-100 flex flex-col relative overflow-hidden select-none"
+              className="origin-top-left"
               style={{
-                aspectRatio: '9 / 16',
-                minHeight: '640px',
+                width: `${CARD_WIDTH}px`,
+                height: `${CARD_HEIGHT}px`,
+                transform: `scale(${previewScale})`,
               }}
             >
-              {/* Luzes de Ambiente e Atmosfera Cósmica */}
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 w-80 h-36 bg-amber-500/15 blur-3xl pointer-events-none rounded-full" />
-              <div className="absolute bottom-1/4 right-0 w-64 h-40 bg-purple-600/10 blur-3xl pointer-events-none rounded-full" />
+              <div
+                ref={cardRef}
+                className="w-[360px] h-[640px] bg-[#030305] text-slate-100 flex flex-col justify-between relative overflow-hidden select-none"
+              >
+                {/* Luzes de Ambiente e Atmosfera Cósmica */}
+                <div className="absolute top-0 left-1/2 -translate-x-1/2 w-80 h-36 bg-amber-500/15 blur-3xl pointer-events-none rounded-full" />
+                <div className="absolute bottom-1/4 right-0 w-64 h-40 bg-purple-600/10 blur-3xl pointer-events-none rounded-full" />
 
-              {/* 1. BANNER COM GRADIENTE SUAVE FUNDINDO NO PRETO */}
-              <div className="relative w-full aspect-[21/9] max-h-36 overflow-hidden bg-black shrink-0">
-                {safeBannerUrl ? (
-                  <img
-                    src={safeBannerUrl}
-                    alt="Banner"
-                    className="w-full h-full object-cover object-center brightness-100"
-                  />
-                ) : (
-                  <div className="w-full h-full bg-gradient-to-r from-neutral-950 via-zinc-900 to-neutral-950 flex items-center justify-center text-slate-600 text-xs font-bold" />
-                )}
+                {/* 1. BANNER COM GRADIENTE SUAVE FUNDINDO NO PRETO */}
+                <div className="relative w-full h-[126px] overflow-hidden bg-black shrink-0">
+                  {safeBannerUrl ? (
+                    <img
+                      src={safeBannerUrl}
+                      alt="Banner"
+                      className="w-full h-full object-cover object-center brightness-100"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-r from-neutral-950 via-zinc-900 to-neutral-950 flex items-center justify-center text-slate-600 text-xs font-bold" />
+                  )}
 
-                {/* Sombra suave com degradê cobrindo os 30% inferiores do banner para fundir no preto */}
-                <div className="absolute bottom-0 inset-x-0 h-[35%] bg-gradient-to-b from-transparent via-[#030305]/70 to-[#030305] pointer-events-none z-10" />
+                  {/* Sombra suave com degradê cobrindo os 35% inferiores do banner para fundir no preto */}
+                  <div className="absolute bottom-0 inset-x-0 h-[35%] bg-gradient-to-b from-transparent via-[#030305]/70 to-[#030305] pointer-events-none z-10" />
 
-                {/* Tag de Marca Discreta no Topo Direito do Banner */}
-                <div className="absolute top-2.5 right-3 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-[9px] font-bold text-slate-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  <span>WAnime List</span>
+                  {/* Tag de Marca Discreta no Topo Direito do Banner */}
+                  <div className="absolute top-2.5 right-3 z-20 flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md border border-white/10 text-[9px] font-bold text-slate-300">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+                    <span>WAnime List</span>
+                  </div>
                 </div>
-              </div>
 
-              {/* 2. IDENTIDADE DO USUÁRIO INTEGRADA AO BANNER */}
-              <div className="px-3.5 pb-2 pt-0.5 relative z-20 shrink-0">
-                <div className="flex flex-row items-start gap-3 -mt-9 sm:-mt-10 relative">
-                  {/* Avatar Circular com Glow Dourado */}
-                  <div className="relative shrink-0">
-                    <div className="w-16 h-16 sm:w-18 sm:h-18 rounded-full p-1 bg-gradient-to-tr from-amber-400 via-yellow-500 to-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.35)]">
-                      <div className="w-full h-full rounded-full overflow-hidden bg-black relative">
-                        {safeAvatarUrl ? (
-                          <img
-                            src={safeAvatarUrl}
-                            alt="Avatar"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-amber-300 font-black text-lg bg-indigo-950">
-                            {(userName || 'O').slice(0, 2).toUpperCase()}
+                {/* 2. IDENTIDADE DO USUÁRIO INTEGRADA AO BANNER */}
+                <div className="px-3 pb-1 pt-0.5 relative z-20 shrink-0">
+                  <div className="flex flex-row items-start gap-2.5 -mt-8 relative">
+                    {/* Avatar Circular com Glow Dourado */}
+                    <div className="relative shrink-0">
+                      <div className="w-16 h-16 rounded-full p-[3px] bg-gradient-to-tr from-amber-400 via-yellow-500 to-amber-200 shadow-[0_0_20px_rgba(245,158,11,0.35)]">
+                        <div className="w-full h-full rounded-full overflow-hidden bg-black relative">
+                          {safeAvatarUrl ? (
+                            <img
+                              src={safeAvatarUrl}
+                              alt="Avatar"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-amber-300 font-black text-lg bg-indigo-950">
+                              {(userName || 'O').slice(0, 2).toUpperCase()}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Detalhes do Usuário: @Nick, Tag, Título de Honra e Bio */}
+                    <div className="pt-2.5 min-w-0 flex-1 flex flex-col justify-center">
+                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                        <h1 className="text-sm font-black text-white tracking-tight truncate drop-shadow-md">
+                          @{userName?.replace(/^@/, '') || 'Otaku'}
+                        </h1>
+
+                        {isDevAdmin && (
+                          <div className="h-[18px] inline-flex items-center gap-1 px-1.5 rounded-full bg-purple-500/20 border border-purple-400/50 text-purple-300 text-[8px] font-black tracking-wider uppercase shadow-[0_0_8px_rgba(168,85,247,0.3)] shrink-0">
+                            <ShieldCheck className="w-2.5 h-2.5 text-purple-400" />
+                            <span>DEV / ADMIN</span>
                           </div>
                         )}
                       </div>
+
+                      {/* Título de Honra com a Coroa */}
+                      <div className="mt-0.5 flex items-center gap-1 text-amber-400 text-[10.5px] font-bold truncate">
+                        <Crown className="w-3 h-3 fill-amber-400 shrink-0" />
+                        <span className="truncate">{userProfile?.honoraryTitle || 'Imperador dos Animes'}</span>
+                      </div>
+
+                      {/* Biografia Compacta */}
+                      <p className="mt-0.5 text-[9.5px] text-slate-300 leading-tight max-h-[26px] overflow-hidden">
+                        {userProfile?.publicBio || 'Animes, boas histórias e grandes emoções. Esse é o meu mundo.'}
+                      </p>
                     </div>
                   </div>
+                </div>
 
-                  {/* Detalhes do Usuário: @Nick, Tag, Título de Honra e Bio */}
-                  <div className="pt-2 min-w-0 flex-1 flex flex-col justify-center">
-                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                      <h1 className="text-sm sm:text-base font-black text-white tracking-tight truncate drop-shadow-md">
-                        @{userName?.replace(/^@/, '') || 'Otaku'}
-                      </h1>
+                {/* 3. BLOCO DE ESTATÍSTICAS EXPANDIDAS (6 MÉTRICAS NO ESTILO OFICIAL DO PERFIL) */}
+                <div className="px-3 py-1 shrink-0">
+                  <div className="w-full bg-black/85 border border-white/10 rounded-2xl p-2 shadow-xl space-y-1.5">
+                    {/* Cabeçalho de Estatísticas */}
+                    <div className="flex items-center justify-center gap-1.5 pb-1 border-b border-white/5">
+                      <BarChart2 className="w-3 h-3 text-amber-400" />
+                      <span className="text-[9px] font-bold text-white tracking-wider uppercase">
+                        Estatísticas da Coleção
+                      </span>
+                    </div>
 
-                      {isDevAdmin && (
-                        <div className="h-5 inline-flex items-center gap-1 px-2 rounded-full bg-purple-500/20 border border-purple-400/50 text-purple-300 text-[8.5px] font-black tracking-wider uppercase shadow-[0_0_8px_rgba(168,85,247,0.3)] shrink-0">
-                          <ShieldCheck className="w-3 h-3 text-purple-400" />
-                          <span>DEV / ADMIN</span>
+                    {/* Grid de 6 Métricas */}
+                    <div className="grid grid-cols-3 gap-1.5 text-center">
+                      {/* Tempo */}
+                      <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
+                        <div className="flex items-center gap-1 text-slate-400 text-[8.5px] font-medium">
+                          <Clock className="w-2.5 h-2.5 text-amber-400 shrink-0" />
+                          <span>Tempo</span>
                         </div>
-                      )}
-                    </div>
-
-                    {/* Título de Honra com a Coroa */}
-                    <div className="mt-0.5 flex items-center gap-1 text-amber-400 text-[11px] font-bold truncate">
-                      <Crown className="w-3 h-3 fill-amber-400 shrink-0" />
-                      <span className="truncate">{userProfile?.honoraryTitle || 'Imperador dos Animes'}</span>
-                    </div>
-
-                    {/* Biografia Compacta */}
-                    <p className="mt-1 text-[10px] text-slate-300 leading-snug line-clamp-2">
-                      {userProfile?.publicBio || 'Animes, boas histórias e grandes emoções. Esse é o meu mundo.'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* 3. BLOCO DE ESTATÍSTICAS EXPANDIDAS (6 MÉTRICAS NO ESTILO OFICIAL DO PERFIL) */}
-              <div className="px-3.5 py-1.5 shrink-0">
-                <div className="w-full bg-black/85 border border-white/10 rounded-2xl p-2.5 shadow-xl space-y-1.5">
-                  {/* Cabeçalho de Estatísticas */}
-                  <div className="flex items-center justify-center gap-1.5 pb-1 border-b border-white/5">
-                    <BarChart2 className="w-3 h-3 text-amber-400" />
-                    <span className="text-[9.5px] font-bold text-white tracking-wider uppercase">
-                      Estatísticas da Coleção
-                    </span>
-                  </div>
-
-                  {/* Grid de 6 Métricas */}
-                  <div className="grid grid-cols-3 gap-1.5 text-center">
-                    {/* Tempo */}
-                    <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
-                      <div className="flex items-center gap-1 text-slate-400 text-[9px] font-medium">
-                        <Clock className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-                        <span>Tempo</span>
+                        <span className="text-xs font-black text-white leading-tight">
+                          {stats.formattedTime}
+                        </span>
                       </div>
-                      <span className="text-xs sm:text-sm font-black text-white">
-                        {stats.formattedTime}
-                      </span>
-                    </div>
 
-                    {/* Episódios */}
-                    <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
-                      <div className="flex items-center gap-1 text-slate-400 text-[9px] font-medium">
-                        <Film className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
-                        <span>Episódios</span>
-                      </div>
-                      <span className="text-xs sm:text-sm font-black text-white">
-                        {stats.totalEps.toLocaleString('pt-BR')}
-                      </span>
-                    </div>
-
-                    {/* Nota Média */}
-                    <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
-                      <div className="flex items-center gap-1 text-slate-400 text-[9px] font-medium">
-                        <Star className="w-2.5 h-2.5 text-yellow-400 fill-yellow-400 shrink-0" />
-                        <span>Média</span>
-                      </div>
-                      <span className="text-xs sm:text-sm font-black text-white">
-                        {stats.meanScore}
-                      </span>
-                    </div>
-
-                    {/* Concluídos */}
-                    <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
-                      <div className="flex items-center gap-1 text-slate-400 text-[9px] font-medium">
-                        <Trophy className="w-2.5 h-2.5 text-purple-400 shrink-0" />
-                        <span>Terminados</span>
-                      </div>
-                      <span className="text-xs sm:text-sm font-black text-white">
-                        {stats.completedCount}
-                      </span>
-                    </div>
-
-                    {/* Assistindo */}
-                    <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
-                      <div className="flex items-center gap-1 text-slate-400 text-[9px] font-medium">
-                        <Tv className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
-                        <span>Assistindo</span>
-                      </div>
-                      <span className="text-xs sm:text-sm font-black text-white">
-                        {stats.watchingCount}
-                      </span>
-                    </div>
-
-                    {/* Coleção Total */}
-                    <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
-                      <div className="flex items-center gap-1 text-slate-400 text-[9px] font-medium">
-                        <BookOpen className="w-2.5 h-2.5 text-indigo-400 shrink-0" />
-                        <span>Coleção</span>
-                      </div>
-                      <span className="text-xs sm:text-sm font-black text-white">
-                        {stats.totalCount}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4. TOP 5 ANIMES FAVORITOS (PÓDIO OLÍMPICO COM CAPAS HD E COROA) */}
-              <div className="px-3.5 py-1.5 shrink-0 flex-1 flex flex-col justify-center">
-                <div className="w-full bg-black/85 border border-white/10 rounded-2xl p-2.5 shadow-xl relative overflow-visible">
-                  {/* Cabeçalho do Pódio */}
-                  <div className="flex items-center justify-between gap-2 mb-4">
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-5 h-5 rounded-lg bg-amber-400 flex items-center justify-center text-slate-950 font-black shadow-xs">
-                        <Trophy className="w-3 h-3 fill-slate-950" />
-                      </div>
-                      <span className="text-[10px] font-black text-white uppercase tracking-wider">
-                        Top 5 Animes Favoritos
-                      </span>
-                    </div>
-                    <span className="text-[8.5px] text-amber-400/80 font-bold">
-                      ★ Pódio de Honra
-                    </span>
-                  </div>
-
-                  {/* Grade de 5 Colunas do Pódio */}
-                  <div className="grid grid-cols-5 gap-1.5 w-full items-end pt-3 pb-1">
-                    {podiumSlots.map((slot) => {
-                      const anime = slot.anime;
-                      const cover = anime ? safeCoverMap[anime.id] || anime.coverUrl : null;
-
-                      return (
-                        <div
-                          key={`podium-slot-${slot.rank}`}
-                          className={`flex flex-col items-center justify-end w-full ${slot.scale} relative`}
-                        >
-                          {/* Coroa Dourada Flutuante no 1º Lugar */}
-                          {slot.isFirst && (
-                            <div className="absolute -top-4 left-1/2 -translate-x-1/2 flex items-center justify-center z-30 pointer-events-none">
-                              <Crown className="w-4 h-4 text-amber-400 fill-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
-                            </div>
-                          )}
-
-                          {anime ? (
-                            <div
-                              className={`w-full aspect-[2/3] rounded-lg relative overflow-hidden flex flex-col justify-between p-1 text-center bg-zinc-950 ${slot.borderClass}`}
-                            >
-                              {/* Tag da Nota no Topo da Capa */}
-                              <div className="absolute top-1 left-1/2 -translate-x-1/2 z-20 flex items-center gap-0.5 px-1 py-0.2 rounded-full bg-black/85 backdrop-blur-md border border-amber-400/50 text-amber-300 text-[7px] font-black shadow-sm">
-                                <Star className="w-2 h-2 fill-amber-300 text-amber-300" />
-                                <span>{anime.rating ? anime.rating.toFixed(1) : '-'}</span>
-                              </div>
-
-                              {/* Capa Oficial HD */}
-                              {cover ? (
-                                <img
-                                  src={cover}
-                                  alt={anime.title}
-                                  className="absolute inset-0 w-full h-full object-cover"
-                                />
-                              ) : (
-                                <div className="absolute inset-0 w-full h-full bg-zinc-900 flex items-center justify-center text-[8px] text-slate-500">
-                                  Capa
-                                </div>
-                              )}
-
-                              {/* Degradê na base para leitura do título */}
-                              <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black via-black/70 to-transparent pointer-events-none z-10" />
-
-                              {/* Nome do Anime na Base */}
-                              <div className="relative z-20 mt-auto">
-                                <span className="text-[7.5px] font-black text-white leading-tight line-clamp-1 block drop-shadow-md">
-                                  {anime.title}
-                                </span>
-                              </div>
-                            </div>
-                          ) : (
-                            /* Slot Vazio */
-                            <div className="w-full aspect-[2/3] rounded-lg border border-dashed border-white/20 bg-white/[0.02] flex flex-col items-center justify-center text-slate-500 p-1">
-                              <span className="text-[8px] font-bold opacity-60">{slot.rank}º</span>
-                            </div>
-                          )}
-
-                          {/* Medalha / Selo da Posição */}
-                          <div
-                            className={`mt-1 w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-black border shadow-sm ${slot.badgeBg}`}
-                          >
-                            {slot.label}
-                          </div>
+                      {/* Episódios */}
+                      <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
+                        <div className="flex items-center gap-1 text-slate-400 text-[8.5px] font-medium">
+                          <Film className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
+                          <span>Episódios</span>
                         </div>
-                      );
-                    })}
+                        <span className="text-xs font-black text-white leading-tight">
+                          {stats.totalEps.toLocaleString('pt-BR')}
+                        </span>
+                      </div>
+
+                      {/* Nota Média */}
+                      <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
+                        <div className="flex items-center gap-1 text-slate-400 text-[8.5px] font-medium">
+                          <Star className="w-2.5 h-2.5 text-yellow-400 fill-yellow-400 shrink-0" />
+                          <span>Média</span>
+                        </div>
+                        <span className="text-xs font-black text-white leading-tight">
+                          {stats.meanScore}
+                        </span>
+                      </div>
+
+                      {/* Concluídos */}
+                      <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
+                        <div className="flex items-center gap-1 text-slate-400 text-[8.5px] font-medium">
+                          <Trophy className="w-2.5 h-2.5 text-purple-400 shrink-0" />
+                          <span>Terminados</span>
+                        </div>
+                        <span className="text-xs font-black text-white leading-tight">
+                          {stats.completedCount}
+                        </span>
+                      </div>
+
+                      {/* Assistindo */}
+                      <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
+                        <div className="flex items-center gap-1 text-slate-400 text-[8.5px] font-medium">
+                          <Tv className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
+                          <span>Assistindo</span>
+                        </div>
+                        <span className="text-xs font-black text-white leading-tight">
+                          {stats.watchingCount}
+                        </span>
+                      </div>
+
+                      {/* Coleção Total */}
+                      <div className="flex flex-col items-center bg-white/[0.02] rounded-xl py-1 px-0.5 border border-white/[0.04]">
+                        <div className="flex items-center gap-1 text-slate-400 text-[8.5px] font-medium">
+                          <BookOpen className="w-2.5 h-2.5 text-indigo-400 shrink-0" />
+                          <span>Coleção</span>
+                        </div>
+                        <span className="text-xs font-black text-white leading-tight">
+                          {stats.totalCount}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* 5. 5 INSÍGNIAS EM DESTAQUE (ARTES PERSONALIZADAS OFICIAIS) */}
-              <div className="px-3.5 py-1.5 shrink-0">
-                <div className="w-full bg-black/85 border border-white/10 rounded-2xl p-2.5 shadow-xl">
-                  {/* Cabeçalho de Insígnias */}
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-5 h-5 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
-                        <Award className="w-3 h-3" />
+                {/* 4. TOP 5 ANIMES FAVORITOS (PÓDIO OLÍMPICO COM CAPAS HD E COROA) */}
+                <div className="px-3 py-1 shrink-0">
+                  <div className="w-full bg-black/85 border border-white/10 rounded-2xl p-2 shadow-xl relative overflow-visible">
+                    {/* Cabeçalho do Pódio */}
+                    <div className="flex items-center justify-between gap-2 mb-2.5">
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-5 h-5 rounded-lg bg-amber-400 flex items-center justify-center text-slate-950 font-black shadow-xs">
+                          <Trophy className="w-3 h-3 fill-slate-950" />
+                        </div>
+                        <span className="text-[9.5px] font-black text-white uppercase tracking-wider">
+                          Top 5 Animes Favoritos
+                        </span>
                       </div>
-                      <span className="text-[10px] font-black text-white uppercase tracking-wider">
-                        5 Insígnias em Destaque
+                      <span className="text-[8px] text-amber-400/80 font-bold">
+                        ★ Pódio de Honra
                       </span>
                     </div>
-                    <span className="text-[8.5px] text-slate-400 font-bold">
-                      Conquistas Desbloqueadas
-                    </span>
-                  </div>
 
-                  {/* Grid das 5 Insígnias com as Fotos Customizadas */}
-                  <div className="grid grid-cols-5 gap-1.5 py-1">
-                    {slotBadges.map((badge, idx) => {
-                      if (!badge) {
+                    {/* Grade de 5 Colunas do Pódio */}
+                    <div className="grid grid-cols-5 gap-1.5 w-full items-end pt-3 pb-0.5">
+                      {podiumSlots.map((slot) => {
+                        const anime = slot.anime;
+                        const cover = anime ? safeCoverMap[anime.id] || anime.coverUrl : null;
+
                         return (
                           <div
-                            key={`badge-empty-${idx}`}
-                            className="flex flex-col items-center justify-center p-1 rounded-xl bg-white/[0.02] border border-dashed border-white/10 aspect-square text-slate-600"
+                            key={`podium-slot-${slot.rank}`}
+                            className={`flex flex-col items-center justify-end w-full ${slot.scale} relative`}
                           >
-                            <span className="text-[8px] font-bold">Slot {idx + 1}</span>
+                            {/* Coroa Dourada Flutuante no 1º Lugar */}
+                            {slot.isFirst && (
+                              <div className="absolute -top-4 left-1/2 -translate-x-1/2 flex items-center justify-center z-30 pointer-events-none">
+                                <Crown className="w-4 h-4 text-amber-400 fill-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
+                              </div>
+                            )}
+
+                            {anime ? (
+                              <div
+                                className={`w-full aspect-[2/3] rounded-lg relative overflow-hidden flex flex-col justify-between p-1 text-center bg-zinc-950 ${slot.borderClass}`}
+                              >
+                                {/* Tag da Nota no Topo da Capa */}
+                                <div className="absolute top-1 left-1/2 -translate-x-1/2 z-20 flex items-center gap-0.5 px-1 py-0.2 rounded-full bg-black/85 backdrop-blur-md border border-amber-400/50 text-amber-300 text-[7px] font-black shadow-sm">
+                                  <Star className="w-2 h-2 fill-amber-300 text-amber-300" />
+                                  <span>{anime.rating ? anime.rating.toFixed(1) : '-'}</span>
+                                </div>
+
+                                {/* Capa Oficial HD */}
+                                {cover ? (
+                                  <img
+                                    src={cover}
+                                    alt={anime.title}
+                                    className="absolute inset-0 w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="absolute inset-0 w-full h-full bg-zinc-900 flex items-center justify-center text-[8px] text-slate-500">
+                                    Capa
+                                  </div>
+                                )}
+
+                                {/* Degradê na base para leitura do título */}
+                                <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black via-black/70 to-transparent pointer-events-none z-10" />
+
+                                {/* Nome do Anime na Base */}
+                                <div className="relative z-20 mt-auto">
+                                  <span className="text-[7px] font-black text-white leading-tight truncate block drop-shadow-md">
+                                    {anime.title}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              /* Slot Vazio */
+                              <div className="w-full aspect-[2/3] rounded-lg border border-dashed border-white/20 bg-white/[0.02] flex flex-col items-center justify-center text-slate-500 p-1">
+                                <span className="text-[8px] font-bold opacity-60">{slot.rank}º</span>
+                              </div>
+                            )}
+
+                            {/* Medalha / Selo da Posição */}
+                            <div
+                              className={`mt-1 w-4 h-4 rounded-full flex items-center justify-center text-[8px] font-black border shadow-sm ${slot.badgeBg}`}
+                            >
+                              {slot.label}
+                            </div>
                           </div>
                         );
-                      }
-
-                      const badgeImg = BADGE_IMAGE_MAP[badge.id] || getBadgeImageUrl(badge.id);
-                      const tone = getBadgeToneColor(badge.tier);
-
-                      return (
-                        <div
-                          key={`badge-slot-${badge.id}-${idx}`}
-                          className="flex flex-col items-center text-center p-1 rounded-xl bg-white/[0.02] border border-white/10 relative"
-                        >
-                          {/* Contêiner da Imagem com Halo Suave */}
-                          <div className="relative w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center shrink-0">
-                            {/* Halo Luminoso */}
-                            <div
-                              className="absolute inset-1 rounded-full filter blur-xs opacity-75 pointer-events-none"
-                              style={{ backgroundColor: tone.glow }}
-                            />
-
-                            {/* Arte Oficial da Insígnia (WebP) */}
-                            <img
-                              src={badgeImg}
-                              alt={badge.title}
-                              className="relative z-10 w-full h-full object-contain filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]"
-                            />
-                          </div>
-
-                          {/* Título da Insígnia */}
-                          <span className="mt-1 text-[7.5px] font-bold text-slate-200 line-clamp-1 leading-tight block w-full px-0.5">
-                            {badge.title}
-                          </span>
-                        </div>
-                      );
-                    })}
+                      })}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* 6. RODAPÉ INSTITUCIONAL (MARCA D'ÁGUA ELEGANTE) */}
-              <div className="mt-auto px-4 py-2 border-t border-white/[0.06] bg-black flex items-center justify-between shrink-0 text-[8.5px] text-slate-400">
-                <div className="flex items-center gap-1.5 font-bold text-slate-300">
-                  <Sparkles className="w-2.5 h-2.5 text-amber-400" />
-                  <span>WAnime List</span>
+                {/* 5. 5 INSÍGNIAS EM DESTAQUE (ARTES PERSONALIZADAS OFICIAIS) */}
+                <div className="px-3 py-1 shrink-0">
+                  <div className="w-full bg-black/85 border border-white/10 rounded-2xl p-2 shadow-xl">
+                    {/* Cabeçalho de Insígnias */}
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <div className="w-5 h-5 rounded-lg bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+                          <Award className="w-3 h-3" />
+                        </div>
+                        <span className="text-[9.5px] font-black text-white uppercase tracking-wider">
+                          5 Insígnias em Destaque
+                        </span>
+                      </div>
+                      <span className="text-[8px] text-slate-400 font-bold">
+                        Conquistas Desbloqueadas
+                      </span>
+                    </div>
+
+                    {/* Grid das 5 Insígnias com as Fotos Customizadas */}
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {slotBadges.map((badge, idx) => {
+                        if (!badge) {
+                          return (
+                            <div
+                              key={`badge-empty-${idx}`}
+                              className="flex flex-col items-center justify-center p-1 rounded-xl bg-white/[0.02] border border-dashed border-white/10 h-[76px] text-slate-600"
+                            >
+                              <span className="text-[7.5px] font-bold">Slot {idx + 1}</span>
+                            </div>
+                          );
+                        }
+
+                        const badgeImg = BADGE_IMAGE_MAP[badge.id] || getBadgeImageUrl(badge.id);
+                        const tone = getBadgeToneColor(badge.tier);
+
+                        return (
+                          <div
+                            key={`badge-slot-${badge.id}-${idx}`}
+                            className="flex flex-col items-center justify-start text-center px-0.5 py-1.5 rounded-xl bg-white/[0.02] border border-white/10 h-[76px] relative overflow-hidden"
+                          >
+                            {/* Contêiner da Imagem com Halo Suave */}
+                            <div className="relative w-9 h-9 flex items-center justify-center shrink-0">
+                              {/* Halo Luminoso */}
+                              <div
+                                className="absolute inset-1 rounded-full filter blur-xs opacity-75 pointer-events-none"
+                                style={{ backgroundColor: tone.glow }}
+                              />
+
+                              {/* Arte Oficial da Insígnia (WebP) */}
+                              <img
+                                src={badgeImg}
+                                alt={badge.title}
+                                className="relative z-10 w-full h-full object-contain filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]"
+                              />
+                            </div>
+
+                            {/* Título da Insígnia */}
+                            <span className="mt-1 text-[7px] font-bold text-slate-200 leading-[1.15] h-[24px] overflow-hidden flex items-center justify-center text-center w-full px-0.5 break-words">
+                              {badge.title}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-                <span className="font-mono text-slate-500 text-[8px]">
-                  wanime-list.web.app
-                </span>
+
+                {/* 6. RODAPÉ INSTITUCIONAL (MARCA D'ÁGUA ELEGANTE) */}
+                <div className="px-3.5 py-2 border-t border-white/[0.06] bg-black flex items-center justify-between shrink-0 text-[8.5px] text-slate-400">
+                  <div className="flex items-center gap-1.5 font-bold text-slate-300">
+                    <Sparkles className="w-2.5 h-2.5 text-amber-400" />
+                    <span>WAnime List</span>
+                  </div>
+                  <span className="font-mono text-slate-500 text-[8px]">
+                    wanime-list.web.app
+                  </span>
+                </div>
               </div>
             </div>
           </div>

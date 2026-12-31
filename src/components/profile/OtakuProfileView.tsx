@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { STATUS_CONFIG, type Anime, type AnimeStatus } from '../../types';
 import { useBackLayer } from '../../hooks/useBackNavigation';
+import { useSwipeToClose } from '../../hooks/useSwipeToClose';
 import type { UserProfile } from '../../services/profileService';
 import {
   calculateUserAchievements,
@@ -668,6 +669,15 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     setReviewToDelete(null);
   });
   useBackLayer(isShareMenuOpen, () => setIsShareMenuOpen(false));
+  const closeShareMenu = useCallback(() => setIsShareMenuOpen(false), []);
+  const {
+    sheetStyle: shareSheetStyle,
+    backdropStyle: shareBackdropStyle,
+    dragHandleProps: shareDragHandleProps,
+  } = useSwipeToClose({
+    isOpen: isShareMenuOpen,
+    onClose: closeShareMenu,
+  });
 
   // Visitar perfil de outro usuário (memoriza a origem: 'friends' ou 'feed')
   const handleVisitUser = async (
@@ -2679,29 +2689,34 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
       {/* Seletor rápido: Compartilhar Perfil ou Gerar Card (Stories) */}
       {isShareMenuOpen && (
         <div
+          style={shareBackdropStyle}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
-          onClick={() => setIsShareMenuOpen(false)}
+          onClick={closeShareMenu}
           role="dialog"
           aria-modal="true"
           aria-label="Compartilhar ou gerar card do perfil"
         >
           <div
-            className="w-full sm:max-w-sm bg-[#09090b] sm:border sm:border-white/10 border-t border-white/10 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl"
+            style={shareSheetStyle}
+            {...shareDragHandleProps}
+            className="w-full sm:max-w-sm bg-[#09090b] sm:border sm:border-white/10 border-t border-white/10 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl touch-none select-none"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex justify-center pt-2.5 sm:hidden">
-              <div className="w-10 h-1 rounded-full bg-white/15" />
-            </div>
-            <div className="px-5 py-3.5 flex items-center justify-between border-b border-white/[0.06]">
-              <h3 className="text-sm font-bold text-white">Compartilhar perfil</h3>
-              <button
-                type="button"
-                onClick={() => setIsShareMenuOpen(false)}
-                aria-label="Fechar"
-                className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div className="cursor-grab active:cursor-grabbing">
+              <div className="flex justify-center pt-2.5 sm:hidden">
+                <div className="w-10 h-1 rounded-full bg-white/20" />
+              </div>
+              <div className="px-5 py-3.5 flex items-center justify-between border-b border-white/[0.06]">
+                <h3 className="text-sm font-bold text-white">Compartilhar perfil</h3>
+                <button
+                  type="button"
+                  onClick={closeShareMenu}
+                  aria-label="Fechar"
+                  className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="divide-y divide-white/[0.06]">
