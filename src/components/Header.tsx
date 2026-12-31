@@ -17,9 +17,6 @@ interface HeaderProps {
   onLogout: () => void;
   onOpenBackup: () => void;
   onOpenInstallModal?: () => void;
-  onOpenShareModal?: () => void;
-  onOpenImageSearch?: () => void;
-  onOpenSocialCard?: () => void;
   onOpenCommandPalette?: () => void;
   isSettingsOpen?: boolean;
   onOpenSettings?: () => void;
@@ -45,9 +42,6 @@ export const Header: React.FC<HeaderProps> = ({
   onLogout,
   onOpenBackup,
   onOpenInstallModal,
-  onOpenShareModal,
-  onOpenImageSearch,
-  onOpenSocialCard,
   onOpenCommandPalette,
   isSettingsOpen,
   onOpenSettings,
@@ -387,9 +381,6 @@ export const Header: React.FC<HeaderProps> = ({
         onLogout={onLogout}
         onOpenBackup={onOpenBackup}
         onOpenInstallModal={onOpenInstallModal}
-        onOpenShareModal={onOpenShareModal}
-        onOpenImageSearch={onOpenImageSearch}
-        onOpenSocialCard={onOpenSocialCard}
         otakuLevel={otakuLevel}
       />
     </>

@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useBackLayer } from '../../hooks/useBackNavigation';
 import { X, Star, Search, AlertTriangle, Send, CheckCircle2, Film } from 'lucide-react';
-import type { Anime } from '../../types';
+import { STATUS_CONFIG, type Anime } from '../../types';
 import { submitAnimeReview, type CommunityReview } from '../../services/communityService';
 
 interface WriteReviewModalProps {
@@ -19,9 +19,16 @@ interface ReviewAnimeTarget {
   id: string;
   title: string;
   coverUrl?: string | null;
-  status?: string;
+  status?: Anime['status'];
   rating?: number | null;
 }
+
+const normalizeText = (value: string): string =>
+  value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 
 export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
   isOpen,
@@ -60,7 +67,22 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
 
   useBackLayer(isOpen, onClose);
 
+  // Busca local estrita sobre a lista salva do usuário (sem acento e multi-campo)
+  const filteredAnimes = useMemo(() => {
+    const query = normalizeText(searchQuery);
+    if (!query) return userAnimes;
+    return userAnimes.filter((a) => {
+      const fields = [a.title, a.originalTitle, a.japaneseTitle, a.franchiseTitle];
+      return fields.some((field) => field && normalizeText(field).includes(query));
+    });
+  }, [userAnimes, searchQuery]);
+
   if (!isOpen) return null;
+
+  const getStatusLabel = (status?: Anime['status']) => {
+    if (!status) return 'Na sua lista';
+    return STATUS_CONFIG[status]?.shortLabel || STATUS_CONFIG[status]?.label || 'Na sua lista';
+  };
 
   const handleSelectAnime = (anime: Anime) => {
     setSelectedAnime({
@@ -77,29 +99,12 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
     }
   };
 
-  const handleUseCustomTitle = () => {
-    if (!searchQuery.trim()) return;
-    setSelectedAnime({
-      id: `custom_${Date.now()}`,
-      title: searchQuery.trim(),
-      status: 'Personalizado',
-    });
-    setSearchQuery('');
-    setErrorMessage(null);
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
-    const animeToUse = selectedAnime || (searchQuery.trim() ? {
-      id: `custom_${Date.now()}`,
-      title: searchQuery.trim(),
-      status: 'Personalizado',
-    } : null);
-
-    if (!animeToUse || !animeToUse.title.trim()) {
-      setErrorMessage('Por favor, selecione ou digite o nome do anime que deseja avaliar.');
+    if (!selectedAnime) {
+      setErrorMessage('Selecione um anime da sua lista para escrever a resenha.');
       return;
     }
 
@@ -115,9 +120,9 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
         userDisplayName: userDisplayName || 'Otaku',
         userNick: userNick || undefined,
         userAvatarUrl: userAvatarUrl || undefined,
-        animeId: animeToUse.id,
-        animeTitle: animeToUse.title.trim(),
-        animeCoverUrl: animeToUse.coverUrl || undefined,
+        animeId: selectedAnime.id,
+        animeTitle: selectedAnime.title.trim(),
+        animeCoverUrl: selectedAnime.coverUrl || undefined,
         rating: Math.min(10, Math.max(1, Number(rating) || 10)),
         content: content.trim(),
         hasSpoilers,
@@ -126,7 +131,6 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
       setSuccessToast(true);
       onReviewCreated(created);
 
-      // Pequeno timeout suave para dar feedback visual antes de fechar
       setTimeout(() => {
         setIsSubmitting(false);
         onClose();
@@ -138,31 +142,41 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
     }
   };
 
-  const filteredAnimes = userAnimes.filter((a) =>
-    a.title.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const canSubmit = Boolean(selectedAnime) && content.trim().length >= 5 && !isSubmitting;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="w-full max-w-lg bg-[#0b0e18] border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-lg bg-[#09090b] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Alça sutil no mobile */}
+        <div className="flex justify-center pt-2.5 sm:hidden bg-[#09090b]">
+          <div className="w-10 h-1 rounded-full bg-white/15" />
+        </div>
+
         {/* Topo */}
-        <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
           <div>
-            <h3 className="text-base sm:text-lg font-black text-white">Escrever Resenha Comunitária</h3>
-            <p className="text-xs text-slate-400">Compartilhe sua visão sincera com outros fãs de animes</p>
+            <h3 className="text-base font-bold text-white tracking-tight">Escrever resenha</h3>
+            <p className="text-xs text-neutral-400">Avalie um anime da sua lista</p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            aria-label="Fechar"
+            className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Mensagem de Erro Inline se houver */}
+        {/* Mensagem de erro inline */}
         {errorMessage && (
-          <div className="mx-4 sm:mx-6 mt-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center gap-2 text-rose-300 text-xs">
+          <div className="mx-5 mt-4 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center gap-2 text-rose-300 text-xs font-medium shrink-0">
             <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
             <span>{errorMessage}</span>
           </div>
@@ -170,86 +184,135 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
 
         {/* Sucesso imediato */}
         {successToast && (
-          <div className="mx-4 sm:mx-6 mt-4 p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center gap-2 text-emerald-300 text-xs font-bold">
+          <div className="mx-5 mt-4 px-3.5 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-2 text-emerald-300 text-xs font-semibold shrink-0">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
-            <span>Resenha publicada com sucesso no feed da comunidade!</span>
+            <span>Resenha publicada com sucesso!</span>
           </div>
         )}
 
-        {/* Formulário */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-4">
-          {/* 1. Escolha do Anime */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-300 block">Anime Avaliado</label>
+        {/* Formulário aberto em linhas finas */}
+        <form
+          id="write-review-form"
+          onSubmit={handleSubmit}
+          className="overflow-y-auto flex-1 divide-y divide-white/[0.06]"
+        >
+          {/* 1. Seleção estrita da lista do usuário */}
+          <div className="px-5 py-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                Anime da sua lista
+              </label>
+              {!selectedAnime && userAnimes.length > 0 && (
+                <span className="text-[11px] text-neutral-500 tabular-nums">
+                  {filteredAnimes.length} {filteredAnimes.length === 1 ? 'título' : 'títulos'}
+                </span>
+              )}
+            </div>
+
             {selectedAnime ? (
-              <div className="flex items-center justify-between p-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30">
-                <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-3 py-1">
+                <div className="flex items-center gap-3 min-w-0">
                   {selectedAnime.coverUrl ? (
                     <img
                       src={selectedAnime.coverUrl}
                       alt={selectedAnime.title}
                       referrerPolicy="no-referrer"
-                      className="w-10 h-14 object-cover rounded-xl shrink-0 border border-white/10"
+                      className="w-10 h-14 object-cover rounded-lg shrink-0 bg-neutral-900"
                     />
                   ) : (
-                    <div className="w-10 h-14 rounded-xl bg-slate-800 shrink-0 flex items-center justify-center text-slate-600">
+                    <div className="w-10 h-14 rounded-lg bg-neutral-900 shrink-0 flex items-center justify-center text-neutral-600">
                       <Film className="w-4 h-4" />
                     </div>
                   )}
                   <div className="min-w-0">
-                    <span className="text-xs sm:text-sm font-bold text-white block truncate">
+                    <span className="text-sm font-bold text-white block truncate">
                       {selectedAnime.title}
                     </span>
-                    <span className="text-[11px] text-slate-400">
-                      {selectedAnime.status ? `Status: ${selectedAnime.status}` : 'Anime selecionado'}
+                    <span className="text-xs text-neutral-400 block">
+                      {getStatusLabel(selectedAnime.status)}
                     </span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedAnime(null)}
-                  className="text-xs text-amber-400 hover:underline px-2 cursor-pointer font-semibold"
+                  className="text-xs font-semibold text-amber-400 hover:text-amber-300 px-2 py-1 cursor-pointer shrink-0 transition-colors"
                 >
                   Trocar
                 </button>
               </div>
             ) : (
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <div className="space-y-2.5">
+                <div className="relative flex items-center gap-2 border-b border-white/10 focus-within:border-amber-400 pb-2 transition-colors">
+                  <Search className="w-4 h-4 text-neutral-500 shrink-0" />
                   <input
                     type="text"
-                    placeholder="Digite ou busque o nome do anime..."
+                    placeholder="Buscar na sua lista..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-xs focus:outline-none focus:border-amber-400"
+                    disabled={userAnimes.length === 0}
+                    className="w-full bg-transparent text-white text-sm placeholder:text-neutral-600 focus:outline-none disabled:opacity-50"
                   />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Limpar busca"
+                      className="text-neutral-500 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
 
-                {searchQuery.trim().length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleUseCustomTitle}
-                    className="w-full p-2 rounded-xl bg-amber-400/10 border border-amber-400/30 hover:bg-amber-400/20 text-amber-300 text-xs font-bold text-left flex items-center justify-between cursor-pointer transition-colors"
-                  >
-                    <span className="truncate">Avaliar anime: "{searchQuery.trim()}"</span>
-                    <span className="text-[11px] text-amber-400 ml-2 shrink-0">Selecionar ↵</span>
-                  </button>
-                )}
-
-                {filteredAnimes.length > 0 && (
-                  <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                {userAnimes.length === 0 ? (
+                  <p className="py-5 text-center text-xs text-neutral-500">
+                    Sua lista ainda está vazia. Adicione um anime na sua lista para escrever uma resenha.
+                  </p>
+                ) : filteredAnimes.length === 0 ? (
+                  <p className="py-5 text-center text-xs text-neutral-500">
+                    Nenhum anime encontrado na sua lista para &ldquo;{searchQuery.trim()}&rdquo;.
+                  </p>
+                ) : (
+                  <div className="max-h-56 overflow-y-auto divide-y divide-white/[0.04] pr-0.5">
                     {filteredAnimes.map((a) => (
-                      <div
+                      <button
+                        type="button"
                         key={a.id}
                         onClick={() => handleSelectAnime(a)}
-                        className="p-2 rounded-xl border border-white/5 hover:border-white/20 bg-white/[0.02] hover:bg-white/[0.06] flex items-center justify-between cursor-pointer select-none text-xs"
+                        className="w-full py-2 px-1.5 -mx-1.5 rounded-xl hover:bg-white/[0.05] active:bg-white/[0.08] flex items-center gap-3 text-left transition-colors cursor-pointer"
                       >
-                        <span className="font-bold text-white truncate max-w-[280px]">{a.title}</span>
-                        <span className="text-amber-400 font-bold shrink-0">
-                          {a.rating ? `⭐ ${a.rating}` : 'Sem nota'}
+                        {a.coverUrl ? (
+                          <img
+                            src={a.coverUrl}
+                            alt={a.title}
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-12 object-cover rounded-lg shrink-0 bg-neutral-900"
+                          />
+                        ) : (
+                          <div className="w-9 h-12 rounded-lg bg-neutral-900 shrink-0 flex items-center justify-center text-neutral-600">
+                            <Film className="w-3.5 h-3.5" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <span className="text-xs sm:text-sm font-semibold text-white block truncate">
+                            {a.title}
+                          </span>
+                          <span className="text-[11px] text-neutral-500 block truncate">
+                            {getStatusLabel(a.status)}
+                          </span>
+                        </div>
+                        <span className="text-xs font-semibold shrink-0 tabular-nums flex items-center gap-1 text-amber-400">
+                          {typeof a.rating === 'number' && a.rating > 0 ? (
+                            <>
+                              <Star className="w-3 h-3 fill-amber-400" />
+                              {a.rating.toFixed(1)}
+                            </>
+                          ) : (
+                            <span className="text-neutral-600 font-medium text-[11px]">Sem nota</span>
+                          )}
                         </span>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -258,49 +321,62 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
           </div>
 
           {/* 2. Nota */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-300 block">Sua Nota (1 a 10)</label>
-            <div className="flex items-center gap-2">
-              <input
-                type="range"
-                min="1"
-                max="10"
-                step="0.5"
-                value={rating}
-                onChange={(e) => setRating(Number(e.target.value))}
-                className="flex-1 accent-amber-400 cursor-pointer"
-              />
-              <span className="w-14 text-center font-black text-amber-400 text-sm px-2 py-1 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center gap-1">
+          <div className="px-5 py-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                Sua nota (1 a 10)
+              </label>
+              <span className="text-sm font-black text-amber-400 tabular-nums inline-flex items-center gap-1">
                 <Star className="w-3.5 h-3.5 fill-amber-400" />
                 {rating.toFixed(1)}
               </span>
             </div>
+            <input
+              type="range"
+              min="1"
+              max="10"
+              step="0.5"
+              value={rating}
+              onChange={(e) => setRating(Number(e.target.value))}
+              className="w-full accent-amber-400 cursor-pointer"
+            />
           </div>
 
-          {/* 3. Conteúdo da Resenha */}
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-300 block">Texto da Resenha</label>
+          {/* 3. Texto da Resenha */}
+          <div className="px-5 py-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor="write-review-content"
+                className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400"
+              >
+                Sua análise
+              </label>
+              <span className="text-[11px] text-neutral-500 tabular-nums">
+                {content.trim().length < 5 ? 'mín. 5 caracteres' : `${content.length} caract.`}
+              </span>
+            </div>
             <textarea
+              id="write-review-content"
               required
               rows={4}
-              placeholder="O que achou da narrativa, animação, trilha sonora e final? Deixe sua análise sincera..."
+              placeholder="O que achou da história, animação, trilha sonora e final? Deixe sua análise sincera..."
               value={content}
               onChange={(e) => {
                 setContent(e.target.value);
                 if (errorMessage) setErrorMessage(null);
               }}
-              className="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-white text-xs sm:text-sm focus:outline-none focus:border-amber-400 resize-none leading-relaxed"
+              className="w-full bg-transparent text-white text-sm placeholder:text-neutral-600 focus:outline-none resize-none leading-relaxed"
             />
           </div>
 
           {/* 4. Alerta de Spoiler */}
-          <div className="flex items-center justify-between p-3 rounded-2xl bg-white/[0.03] border border-white/10">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-              <div>
-                <span className="text-xs font-bold text-white block">Contém Spoilers?</span>
-                <span className="text-[10px] text-slate-400 block">
-                  Oculta o texto inicial com aviso para não estragar a experiência dos outros
+          <label className="px-5 py-4 flex items-center justify-between gap-3 cursor-pointer hover:bg-white/[0.02] transition-colors">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="text-xs font-semibold text-white block">Contém spoilers?</span>
+                <span className="text-[11px] text-neutral-500 block">
+                  Oculta o texto com aviso antes da leitura
                 </span>
               </div>
             </div>
@@ -308,29 +384,30 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
               type="checkbox"
               checked={hasSpoilers}
               onChange={(e) => setHasSpoilers(e.target.checked)}
-              className="w-4 h-4 accent-amber-400 cursor-pointer"
+              className="w-4 h-4 accent-amber-400 cursor-pointer shrink-0"
             />
-          </div>
-
-          {/* Botões */}
-          <div className="pt-2 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting || (!selectedAnime && !searchQuery.trim()) || !content.trim()}
-              className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-xs transition-all shadow-lg shadow-amber-500/20 active:scale-95 cursor-pointer disabled:opacity-50"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{isSubmitting ? 'Publicando...' : 'Publicar Resenha'}</span>
-            </button>
-          </div>
+          </label>
         </form>
+
+        {/* Rodapé fixo */}
+        <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#09090b] flex items-center justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 px-4 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white transition-colors cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            form="write-review-form"
+            disabled={!canSubmit}
+            className="h-10 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-bold text-xs inline-flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{isSubmitting ? 'Publicando...' : 'Publicar Resenha'}</span>
+          </button>
+        </div>
       </div>
     </div>
   );

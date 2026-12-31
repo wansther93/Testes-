@@ -3,7 +3,7 @@ import { useBackLayer } from '../../hooks/useBackNavigation';
 import {
   X,
   Camera,
-  Image,
+  Image as ImageIcon,
   User,
   AtSign,
   Crown,
@@ -14,8 +14,6 @@ import {
   ShieldCheck,
   ChevronDown,
   ChevronUp,
-  Palette,
-  FileText
 } from 'lucide-react';
 import type { UserProfile } from '../../services/profileService';
 import { isDeveloperEmail } from '../../services/profileService';
@@ -61,6 +59,8 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
       setBio(profile?.publicBio || '');
       setSelectedTitle(profile?.honoraryTitle || '');
       setErrorMessage(null);
+      setIsTitleAccordionOpen(false);
+      setShowDeleteConfirm(false);
     }
   }, [isOpen, profile]);
 
@@ -132,73 +132,78 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="w-full max-w-xl bg-black/95 border border-white/10 rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
-        {/* Topo do Modal */}
-        <div className="p-4 sm:p-5 border-b border-white/10 flex items-center justify-between">
-          <h3 className="text-base sm:text-lg font-black text-white">Editar Perfil Otaku</h3>
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={onClose}
+    >
+      <div
+        className="w-full sm:max-w-lg bg-[#09090b] border-t sm:border border-white/10 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Alça sutil no mobile */}
+        <div className="flex justify-center pt-2.5 sm:hidden bg-[#09090b]">
+          <div className="w-10 h-1 rounded-full bg-white/15" />
+        </div>
+
+        {/* Topo limpo */}
+        <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between shrink-0">
+          <h3 className="text-base font-bold text-white tracking-tight">Editar perfil</h3>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            aria-label="Fechar"
+            className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Formulário de Edição */}
-        <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-5">
-          {/* Mensagem de Erro se houver */}
-          {errorMessage && (
-            <div className="p-3.5 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-semibold flex items-center gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {/* ========================================== */}
-          {/* SEÇÃO 1: IDENTIDADE VISUAL (CAPA & AVATAR) */}
-          {/* ========================================== */}
-          <div className="space-y-2.5 p-3.5 sm:p-4 rounded-2xl bg-white/[0.02] border border-white/10">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <Palette className="w-3.5 h-3.5 text-amber-400" />
-                <span>Identidade Visual</span>
-              </label>
-              <span className="text-[10px] text-slate-400">Compressão automática otimizada</span>
-            </div>
-
-            <div className="relative rounded-2xl overflow-hidden border border-white/15 bg-slate-950 h-36 sm:h-44 group shadow-lg">
-              {/* Banner */}
+        {/* Formulário aberto, sem caixas aninhadas */}
+        <form
+          id="edit-profile-form"
+          onSubmit={handleSubmit}
+          className="overflow-y-auto flex-1"
+        >
+          {/* Banner de ponta a ponta + avatar sobreposto */}
+          <div className="pb-5">
+            <div className="relative w-full h-32 sm:h-40 bg-neutral-950 overflow-hidden">
               {customBannerUrl ? (
                 <img
                   src={customBannerUrl}
-                  alt="Banner preview"
+                  alt="Prévia da capa"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <div className="w-full h-full bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 flex items-center justify-center text-slate-500 text-xs">
-                  Sem capa personalizada (padrão escuro)
+                <div className="relative w-full h-full bg-gradient-to-br from-neutral-900 via-[#121216] to-black">
+                  <div
+                    className="absolute inset-0 opacity-[0.06] pointer-events-none"
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.85) 1px, transparent 0)',
+                      backgroundSize: '18px 18px',
+                    }}
+                  />
                 </div>
               )}
-              <div className="absolute inset-0 bg-black/35 pointer-events-none" />
 
-              {/* Ações da Capa: Upload Limpo e Remover */}
-              <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+              <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#09090b] to-transparent pointer-events-none" />
+
+              {/* Ações da Capa no canto superior direito */}
+              <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10">
                 {customBannerUrl && (
                   <button
                     type="button"
                     onClick={() => setCustomBannerUrl('')}
-                    title="Remover capa e voltar ao padrão"
-                    className="px-2.5 py-1.5 rounded-xl bg-black/75 hover:bg-red-950/80 border border-white/20 hover:border-red-500/50 text-slate-300 hover:text-red-300 text-xs font-bold flex items-center gap-1 cursor-pointer backdrop-blur-md transition-all shadow-md active:scale-95"
+                    title="Remover capa"
+                    className="px-2.5 py-1.5 rounded-full bg-black/65 hover:bg-rose-950/90 border border-white/15 hover:border-rose-500/40 text-neutral-200 hover:text-rose-200 text-[11px] font-semibold flex items-center gap-1 cursor-pointer backdrop-blur-md transition-colors active:scale-95"
                   >
                     <Trash2 className="w-3 h-3" />
-                    <span className="hidden sm:inline">Remover</span>
+                    <span>Remover</span>
                   </button>
                 )}
-                <label className="px-3 py-1.5 rounded-xl bg-black/75 hover:bg-black/90 border border-white/20 hover:border-amber-400/60 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer backdrop-blur-md transition-all shadow-md active:scale-95">
-                  <Image className="w-3.5 h-3.5 text-amber-400" />
+                <label className="px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/90 border border-white/15 hover:border-amber-400/50 text-white text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer backdrop-blur-md transition-colors active:scale-95">
+                  <ImageIcon className="w-3.5 h-3.5 text-amber-400" />
                   <span>Trocar Capa</span>
                   <input
                     type="file"
@@ -208,40 +213,41 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                   />
                 </label>
               </div>
+            </div>
 
-              {/* Avatar Sobreposto com Botão de Foto */}
-              <div className="absolute bottom-2.5 left-3.5 flex items-center gap-3">
-                <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-full border-2 border-amber-400/80 shadow-2xl overflow-hidden bg-slate-950 group/avatar">
-                  {customAvatarUrl ? (
-                    <img
-                      src={customAvatarUrl}
-                      alt="Avatar preview"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-slate-400">
-                      <User className="w-7 h-7" />
-                    </div>
-                  )}
+            {/* Avatar sobreposto na borda inferior esquerda com ícone de câmera sempre visível */}
+            <div className="px-5 -mt-10 sm:-mt-12 relative z-10 flex items-end justify-between gap-3">
+              <div className="flex items-end gap-3.5">
+                <label
+                  className="relative block shrink-0 rounded-full p-[3px] bg-gradient-to-tr from-amber-400 via-yellow-500 to-amber-200 cursor-pointer active:scale-95 transition-transform"
+                  title="Trocar foto de perfil"
+                >
+                  <div className="w-20 h-20 sm:w-22 sm:h-22 rounded-full overflow-hidden bg-neutral-950 ring-2 ring-[#09090b] flex items-center justify-center">
+                    {customAvatarUrl ? (
+                      <img
+                        src={customAvatarUrl}
+                        alt="Prévia do avatar"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <User className="w-8 h-8 text-neutral-500" />
+                    )}
+                  </div>
+                  <span className="absolute -bottom-0.5 -right-0.5 w-7 h-7 rounded-full bg-amber-400 text-black flex items-center justify-center ring-2 ring-[#09090b] shadow-md">
+                    <Camera className="w-3.5 h-3.5" strokeWidth={2.5} />
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarFileChange}
+                    className="hidden"
+                  />
+                </label>
 
-                  {/* Botão de Câmera no Avatar */}
-                  <label className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center opacity-0 group-hover/avatar:opacity-100 transition-opacity cursor-pointer text-white backdrop-blur-[2px]">
-                    <Camera className="w-5 h-5 text-amber-400" />
-                    <span className="text-[9px] font-bold mt-0.5">Trocar</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={handleAvatarFileChange}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-
-                <div className="flex flex-col gap-1">
-                  <label className="px-2.5 py-1 rounded-xl bg-black/75 hover:bg-black/95 border border-white/20 hover:border-amber-400/60 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer backdrop-blur-md transition-all shadow-sm active:scale-95 w-fit">
-                    <Camera className="w-3 h-3 text-amber-400" />
-                    <span>Trocar Foto</span>
+                <div className="pb-1.5 flex items-center gap-2.5">
+                  <label className="text-xs font-semibold text-amber-400 hover:text-amber-300 cursor-pointer transition-colors">
+                    Trocar foto
                     <input
                       type="file"
                       accept="image/*"
@@ -253,246 +259,233 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setCustomAvatarUrl('')}
-                      title="Restaurar foto padrão"
-                      className="px-2 py-0.5 rounded-lg bg-black/70 hover:bg-red-950/80 border border-white/15 hover:border-red-500/40 text-slate-300 hover:text-red-300 text-[10px] font-semibold flex items-center gap-1 cursor-pointer transition-all w-fit"
+                      className="text-xs font-medium text-neutral-500 hover:text-rose-400 cursor-pointer transition-colors"
                     >
-                      <Trash2 className="w-2.5 h-2.5" />
-                      <span>Padrão</span>
+                      Padrão
                     </button>
                   )}
                 </div>
               </div>
-            </div>
-          </div>
 
-          {/* ========================================== */}
-          {/* SEÇÃO 2: INFORMAÇÕES BÁSICAS */}
-          {/* ========================================== */}
-          <div className="space-y-2 p-3.5 sm:p-4 rounded-2xl bg-white/[0.02] border border-white/10">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <User className="w-3.5 h-3.5 text-amber-400" />
-                <span>Informações Básicas</span>
-              </label>
               {isDeveloper && (
-                <div className="flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-500/20 border border-purple-400/50 text-purple-300 text-[10px] font-black uppercase shadow-sm">
-                  <ShieldCheck className="w-3 h-3 text-purple-400" />
-                  <span>DEV / ADMIN</span>
+                <div className="pb-1.5 flex items-center gap-1 text-purple-300 text-[10px] font-bold uppercase tracking-wide shrink-0">
+                  <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
+                  <span>DEV</span>
                 </div>
               )}
             </div>
-            <div className="relative">
-              <AtSign className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                required
-                maxLength={30}
-                placeholder="Seu nome ou nick público"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white text-xs sm:text-sm focus:outline-none focus:border-amber-400 transition-colors"
-              />
-            </div>
           </div>
 
-          {/* ========================================== */}
-          {/* SEÇÃO 3: TÍTULO DE HONRA (ACCORDION COMPACTO) */}
-          {/* ========================================== */}
-          <div className="space-y-2 p-3.5 sm:p-4 rounded-2xl bg-white/[0.02] border border-white/10">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <Crown className="w-3.5 h-3.5 text-amber-400" />
-                <span>Título de Honra do Perfil</span>
+          {/* Mensagem de erro inline */}
+          {errorMessage && (
+            <div className="mx-5 mb-4 px-3.5 py-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-medium flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {/* Seções abertas separadas apenas por linhas finas (hairline) */}
+          <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
+            {/* @nick */}
+            <div className="px-5 py-4 space-y-2">
+              <label
+                htmlFor="edit-profile-nick"
+                className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400 block"
+              >
+                Nome de usuário
               </label>
-              <span className="text-[11px] text-amber-400 font-semibold">
-                {unlockedTitles.length} desbloqueados
-              </span>
+              <div className="flex items-center gap-2 border-b border-white/10 focus-within:border-amber-400 pb-2 transition-colors">
+                <AtSign className="w-4 h-4 text-neutral-500 shrink-0" />
+                <input
+                  id="edit-profile-nick"
+                  type="text"
+                  required
+                  maxLength={30}
+                  placeholder="Seu nome ou nick público"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full bg-transparent text-white text-sm font-medium placeholder:text-neutral-600 focus:outline-none"
+                />
+              </div>
             </div>
 
-            {/* Cabeçalho do Acordeão com o Título Ativo */}
-            <button
-              type="button"
-              onClick={() => setIsTitleAccordionOpen((prev) => !prev)}
-              className="w-full p-3 rounded-xl bg-black/60 hover:bg-black/80 border border-white/10 hover:border-amber-400/50 flex items-center justify-between gap-2 transition-all cursor-pointer select-none shadow-sm text-left"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-amber-400/10 border border-amber-400/30 flex items-center justify-center text-amber-400 shrink-0">
-                  <Crown className="w-4 h-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-xs sm:text-sm font-bold text-white truncate">
+            {/* Título de Honra (Acordeão limpo) */}
+            <div className="px-5 py-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                  Título de honra
+                </span>
+                <span className="text-[11px] text-amber-400 font-semibold tabular-nums">
+                  {unlockedTitles.length} desbloqueados
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setIsTitleAccordionOpen((prev) => !prev)}
+                className="w-full py-2 flex items-center justify-between gap-3 text-left cursor-pointer group"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Crown className="w-4 h-4 text-amber-400 fill-amber-400/20 shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-sm font-semibold text-white block truncate group-hover:text-amber-200 transition-colors">
                       {selectedTitle || 'Viajante dos Animes'}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-400/20 text-amber-300 border border-amber-400/30">
-                      Ativo
+                    <span className="text-xs text-neutral-500 block truncate">
+                      {unlockedTitles.find((t) => t.title === selectedTitle)?.description ||
+                        'Toque para escolher um título conquistado'}
                     </span>
                   </div>
-                  <span className="text-[10px] text-slate-400 block truncate">
-                    {unlockedTitles.find((t) => t.title === selectedTitle)?.description ||
-                      'Clique para escolher outro título conquistado'}
-                  </span>
                 </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0 text-slate-400">
-                <span className="text-[10px] hidden sm:inline text-slate-400">
-                  {isTitleAccordionOpen ? 'Recolher' : 'Alterar'}
-                </span>
                 {isTitleAccordionOpen ? (
-                  <ChevronUp className="w-4 h-4 text-amber-400" />
+                  <ChevronUp className="w-4 h-4 text-amber-400 shrink-0" />
                 ) : (
-                  <ChevronDown className="w-4 h-4 text-slate-400" />
+                  <ChevronDown className="w-4 h-4 text-neutral-500 group-hover:text-white shrink-0 transition-colors" />
                 )}
-              </div>
-            </button>
+              </button>
 
-            {/* Conteúdo Expansível do Acordeão */}
-            {isTitleAccordionOpen && (
-              <div className="space-y-2 pt-2 animate-in fade-in duration-200">
-                <p className="text-[11px] text-slate-400">
-                  Selecione um título conquistado pelo seu progresso para ostentar no perfil:
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
+              {isTitleAccordionOpen && (
+                <div className="pt-1 max-h-56 overflow-y-auto divide-y divide-white/[0.05] animate-in fade-in duration-150">
                   {unlockedTitles.map((t) => {
                     const isSelected = selectedTitle === t.title;
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={t.id}
                         onClick={() => {
                           setSelectedTitle(t.title);
                           setIsTitleAccordionOpen(false);
                         }}
-                        className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 transition-all cursor-pointer select-none ${
-                          isSelected
-                            ? 'bg-amber-500/15 border-amber-400 text-white shadow-sm'
-                            : 'bg-white/[0.02] border-white/10 hover:border-white/20 text-slate-300'
+                        className={`w-full py-2.5 px-2 -mx-2 rounded-xl flex items-center justify-between gap-2.5 text-left transition-colors cursor-pointer ${
+                          isSelected ? 'bg-amber-400/10 text-white' : 'hover:bg-white/[0.04] text-neutral-300'
                         }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-base">{t.icon}</span>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="text-base shrink-0">{t.icon}</span>
                           <div className="min-w-0">
-                            <span className="text-xs font-bold block truncate">{t.title}</span>
-                            <span className="text-[10px] text-slate-400 block truncate">
+                            <span className="text-xs font-semibold block truncate">{t.title}</span>
+                            <span className="text-[11px] text-neutral-500 block truncate">
                               {t.description}
                             </span>
                           </div>
                         </div>
                         {isSelected && <Check className="w-4 h-4 text-amber-400 shrink-0" />}
-                      </div>
+                      </button>
                     );
                   })}
 
-                  {/* Títulos Bloqueados como inspiração */}
                   {lockedTitles.slice(0, 4).map((t) => (
                     <div
                       key={t.id}
-                      className="p-2.5 rounded-xl border border-white/5 bg-white/[0.01] opacity-40 flex items-center gap-2 select-none cursor-not-allowed"
+                      className="py-2.5 flex items-center gap-2.5 opacity-45 select-none"
                     >
-                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <Lock className="w-3.5 h-3.5 text-neutral-500 shrink-0" />
                       <div className="min-w-0">
-                        <span className="text-xs font-semibold text-slate-400 block truncate">
+                        <span className="text-xs font-medium text-neutral-400 block truncate">
                           {t.title}
                         </span>
-                        <span className="text-[9.5px] text-slate-500 block truncate">
+                        <span className="text-[10.5px] text-neutral-600 block truncate">
                           {t.description}
                         </span>
                       </div>
                     </div>
                   ))}
                 </div>
+              )}
+            </div>
+
+            {/* Biografia */}
+            <div className="px-5 py-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="edit-profile-bio"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400"
+                >
+                  Biografia
+                </label>
+                <span className="text-[11px] text-neutral-500 tabular-nums">{bio.length}/160</span>
+              </div>
+              <textarea
+                id="edit-profile-bio"
+                rows={3}
+                maxLength={160}
+                placeholder="Animes, boas histórias e grandes emoções..."
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                className="w-full bg-transparent text-white text-sm leading-relaxed placeholder:text-neutral-600 focus:outline-none resize-none border-b border-white/10 focus:border-amber-400 pb-2 transition-colors"
+              />
+            </div>
+
+            {/* Exclusão discreta de conta */}
+            {onDeleteAccount && (
+              <div className="px-5 py-4">
+                {!showDeleteConfirm ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowDeleteConfirm(true)}
+                    className="text-xs font-medium text-rose-400/90 hover:text-rose-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Excluir minha conta e dados</span>
+                  </button>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="flex items-start gap-2 text-rose-300 text-xs font-medium">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <span>Tem certeza? Esta ação apagará permanentemente sua coleção e perfil.</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isDeleting}
+                        onClick={async () => {
+                          setIsDeleting(true);
+                          try {
+                            await onDeleteAccount();
+                            onClose();
+                          } catch (err) {
+                            console.error(err);
+                          } finally {
+                            setIsDeleting(false);
+                          }
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isDeleting ? 'Excluindo...' : 'Sim, excluir conta'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowDeleteConfirm(false)}
+                        className="px-3.5 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-neutral-200 font-semibold text-xs transition-colors cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
-
-          {/* ========================================== */}
-          {/* SEÇÃO 4: BIOGRAFIA / SOBRE VOCÊ */}
-          {/* ========================================== */}
-          <div className="space-y-1.5 p-3.5 sm:p-4 rounded-2xl bg-white/[0.02] border border-white/10">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-amber-400" />
-                <span>Biografia / Sobre você</span>
-              </label>
-              <span className="text-[10px] text-slate-500">{bio.length}/160</span>
-            </div>
-            <textarea
-              rows={2}
-              maxLength={160}
-              placeholder="Ex: Animes, boas histórias e grandes emoções..."
-              value={bio}
-              onChange={(e) => setBio(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/10 text-white text-xs sm:text-sm focus:outline-none focus:border-amber-400 resize-none transition-colors"
-            />
-          </div>
-
-          {/* 5. Zona de Exclusão de Conta (Opcional se onDeleteAccount estiver ativo) */}
-          {onDeleteAccount && (
-            <div className="pt-2 border-t border-white/5">
-              {!showDeleteConfirm ? (
-                <button
-                  type="button"
-                  onClick={() => setShowDeleteConfirm(true)}
-                  className="text-xs text-red-400 hover:text-red-300 font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Excluir minha conta e dados...</span>
-                </button>
-              ) : (
-                <div className="p-3 rounded-xl bg-red-950/30 border border-red-500/30 space-y-2">
-                  <div className="flex items-center gap-2 text-red-300 text-xs font-bold">
-                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-                    <span>Tem certeza? Esta ação apagará permanentemente sua coleção e perfil.</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={isDeleting}
-                      onClick={async () => {
-                        setIsDeleting(true);
-                        try {
-                          await onDeleteAccount();
-                          onClose();
-                        } catch (err) {
-                          console.error(err);
-                        } finally {
-                          setIsDeleting(false);
-                        }
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-xs transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {isDeleting ? 'Excluindo...' : 'Sim, excluir definitivamente'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowDeleteConfirm(false)}
-                      className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-300 font-semibold text-xs transition-colors cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Botões do Rodapé */}
-          <div className="pt-2 flex items-center justify-end gap-2.5">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white transition-colors cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={isSaving}
-              className="px-5 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-400 hover:to-yellow-400 text-slate-950 font-black text-xs transition-all shadow-lg shadow-amber-500/20 active:scale-95 cursor-pointer disabled:opacity-50"
-            >
-              {isSaving ? 'Salvando...' : 'Salvar Alterações'}
-            </button>
-          </div>
         </form>
+
+        {/* Rodapé fixo */}
+        <div className="px-5 py-3.5 border-t border-white/[0.08] bg-[#09090b] flex items-center justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-10 px-4 rounded-xl text-xs font-semibold text-neutral-400 hover:text-white transition-colors cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            form="edit-profile-form"
+            disabled={isSaving}
+            className="h-10 px-5 rounded-xl bg-amber-400 hover:bg-amber-300 text-black font-bold text-xs transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+          >
+            {isSaving ? 'Salvando...' : 'Salvar Alterações'}
+          </button>
+        </div>
       </div>
     </div>
   );

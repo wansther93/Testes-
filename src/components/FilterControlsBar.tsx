@@ -1,11 +1,13 @@
-import React from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Search, 
   X, 
   LayoutList, 
   LayoutGrid, 
-  SlidersHorizontal
+  SlidersHorizontal,
+  Camera
 } from 'lucide-react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import type { FilterStatus } from './StatusTabs';
 
 interface FilterControlsBarProps {
@@ -25,6 +27,9 @@ interface FilterControlsBarProps {
   // Open Full Filters Modal
   onOpenFiltersModal: () => void;
   activeFilterCount: number;
+
+  // Open Image Search Modal
+  onOpenImageSearch?: () => void;
 
   // Active Individual Filters for Micro-Chips
   selectedGenre?: string | null;
@@ -51,6 +56,7 @@ export const FilterControlsBar: React.FC<FilterControlsBarProps> = ({
   statusCounts,
   onOpenFiltersModal,
   activeFilterCount,
+  onOpenImageSearch,
   selectedGenre,
   onClearGenre,
   selectedStudio,
@@ -64,6 +70,27 @@ export const FilterControlsBar: React.FC<FilterControlsBarProps> = ({
   onResetAllFilters,
   totalFilteredCount,
 }) => {
+  const [isSearchExpanded, setIsSearchExpanded] = useState(false);
+  const expandedInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isSearchExpanded && expandedInputRef.current) {
+      const el = expandedInputRef.current;
+      el.focus();
+      const len = el.value.length;
+      try {
+        el.setSelectionRange(len, len);
+      } catch {
+        // ignore selection errors
+      }
+    }
+  }, [isSearchExpanded]);
+
+  useBackLayer(isSearchExpanded, () => {
+    setIsSearchExpanded(false);
+    expandedInputRef.current?.blur();
+  });
+
   const isStatusFiltered = currentFilter !== 'all';
   const hasExtraFilters = Boolean(
     isStatusFiltered ||
@@ -76,78 +103,153 @@ export const FilterControlsBar: React.FC<FilterControlsBarProps> = ({
 
   return (
     <div className="w-full space-y-2 select-none">
-      {/* Linha de Busca e Controles Flutuantes (Sem container/fundo cinza pesado ao redor) */}
+      {/* Linha única de Busca, Ache por Imagem, Filtros e Modo de Exibição (altura fixa, sem quebrar layout) */}
       <div className="flex items-center gap-1.5 sm:gap-2">
-        
-        {/* 1. Busca por Nome / Estúdio (Com bordinha própria e foco) */}
-        <div className="relative flex-1 min-w-0">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Buscar animes por título, nome japonês ou estúdio..."
-            className="w-full bg-[#0a0a0f] hover:bg-[#101017] focus:bg-[#14141d] border border-white/15 focus:border-indigo-500 rounded-xl pl-9 pr-8 py-2 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none transition-all shadow-md"
-          />
-          {searchQuery && (
+        {/* Sub-grupo com overlay temporário de busca sem empurrar controles */}
+        <div className="relative flex-1 min-w-0 flex items-center gap-1.5 sm:gap-2">
+          {/* 1. Busca por Nome / Estúdio (sempre visível e clicável) */}
+          <div
+            className="relative flex-1 min-w-[74px] h-9 sm:h-10 cursor-text"
+            onClick={() => setIsSearchExpanded(true)}
+          >
+            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onFocus={() => setIsSearchExpanded(true)}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Buscar..."
+              aria-label="Buscar animes"
+              className={`w-full h-full bg-[#0a0a0f] hover:bg-[#101017] border border-white/15 rounded-xl pl-8 sm:pl-9 ${
+                searchQuery ? 'pr-6' : 'pr-2'
+              } text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none transition-colors shadow-md`}
+            />
+            {searchQuery && !isSearchExpanded && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSearchChange('');
+                }}
+                aria-label="Limpar busca"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          {/* 2. Botão explícito "Ache por imagem" (mesmo visual e altura da barra) */}
+          {onOpenImageSearch && (
             <button
               type="button"
-              onClick={() => onSearchChange('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-0.5 cursor-pointer"
+              id="btn-list-image-search"
+              onClick={onOpenImageSearch}
+              title="Descobrir anime a partir de uma imagem ou cena"
+              className="h-9 sm:h-10 flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 rounded-xl bg-[#0a0a0f] hover:bg-white/10 border border-white/15 hover:border-amber-400/40 text-slate-200 hover:text-white text-[10.5px] sm:text-xs font-bold transition-all cursor-pointer shrink-0 shadow-md whitespace-nowrap active:scale-95"
             >
-              <X className="w-3.5 h-3.5" />
+              <Camera className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>Ache por imagem</span>
             </button>
+          )}
+
+          {/* 3. Botão "Filtros" compacto */}
+          <button
+            type="button"
+            onClick={onOpenFiltersModal}
+            title="Abrir filtros de status, gêneros, ordenação e estúdios"
+            className={`h-9 sm:h-10 flex items-center gap-1 px-2 sm:px-2.5 rounded-xl border text-[10.5px] sm:text-xs font-bold transition-all cursor-pointer shrink-0 shadow-md whitespace-nowrap active:scale-95 ${
+              activeFilterCount > 0
+                ? 'bg-indigo-600/30 border-indigo-500/70 text-indigo-200 shadow-indigo-500/20'
+                : 'bg-[#0a0a0f] hover:bg-white/10 border-white/15 hover:border-white/25 text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+            <span>Filtros</span>
+            {activeFilterCount > 0 && (
+              <span className="text-[9.5px] font-black px-1.5 py-0.5 rounded-full bg-indigo-500 text-white leading-none tabular-nums">
+                {activeFilterCount}
+              </span>
+            )}
+          </button>
+
+          {/* Overlay temporário de busca expandida (sobrepõe sem empurrar nenhum botão) */}
+          {isSearchExpanded && (
+            <div className="absolute inset-0 z-20 flex items-center">
+              <div className="relative w-full h-9 sm:h-10">
+                <Search className="w-4 h-4 text-amber-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={expandedInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  onBlur={() => setIsSearchExpanded(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' || e.key === 'Enter') {
+                      e.currentTarget.blur();
+                      setIsSearchExpanded(false);
+                    }
+                  }}
+                  placeholder="Buscar por título, nome japonês ou estúdio..."
+                  aria-label="Buscar animes expandido"
+                  className="w-full h-full bg-[#101018] border border-amber-400/60 rounded-xl pl-9 pr-14 text-xs sm:text-sm text-white placeholder-slate-400 focus:outline-none shadow-2xl shadow-black/90"
+                />
+                <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onSearchChange('')}
+                      aria-label="Limpar busca"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      expandedInputRef.current?.blur();
+                      setIsSearchExpanded(false);
+                    }}
+                    className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-slate-200 transition-colors cursor-pointer"
+                  >
+                    OK
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
-        {/* 2. Botão "Filtros" Flutuante (Modal Unificado de Status, Gêneros, Ordenação e Avançados) */}
-        <button
-          type="button"
-          onClick={onOpenFiltersModal}
-          title="Abrir filtros de status, gêneros, ordenação e estúdios"
-          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer shrink-0 shadow-md ${
-            activeFilterCount > 0
-              ? 'bg-indigo-600/30 border-indigo-500/70 text-indigo-200 shadow-indigo-500/20'
-              : 'bg-[#0a0a0f] hover:bg-white/10 border-white/15 hover:border-white/25 text-slate-200'
-          }`}
-        >
-          <SlidersHorizontal className="w-4 h-4 text-indigo-400 shrink-0" />
-          <span>Filtros</span>
-          {activeFilterCount > 0 && (
-            <span className="text-[10px] font-black px-1.5 py-0.2 rounded-full bg-indigo-500 text-white leading-none">
-              {activeFilterCount}
-            </span>
-          )}
-        </button>
-
-        {/* 3. Alternador de Modo de Exibição Flutuante (Grade 2x2 vs Lista Horizontal) */}
-        <div className="flex items-center p-0.5 rounded-xl bg-[#0a0a0f] border border-white/15 shrink-0 shadow-md">
+        {/* 4. Alternador de Modo de Exibição (Grade vs Lista) */}
+        <div className="h-9 sm:h-10 flex items-center p-0.5 rounded-xl bg-[#0a0a0f] border border-white/15 shrink-0 shadow-md">
           <button
             type="button"
             onClick={() => onViewModeChange('grid')}
             title="Grade de Animes"
-            className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer ${
+            className={`h-full px-1.5 sm:px-2 rounded-lg transition-all cursor-pointer flex items-center justify-center ${
               viewMode === 'grid'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <LayoutGrid className="w-4 h-4" />
+            <LayoutGrid className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
           <button
             type="button"
             onClick={() => onViewModeChange('detailed')}
             title="Lista de Animes"
-            className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer ${
+            className={`h-full px-1.5 sm:px-2 rounded-lg transition-all cursor-pointer flex items-center justify-center ${
               viewMode === 'detailed'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <LayoutList className="w-4 h-4" />
+            <LayoutList className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
         </div>
-
       </div>
 
       {/* Micro-Chips de Filtros Ativos */}

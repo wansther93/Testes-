@@ -8,11 +8,9 @@ import {
   BellRing, 
   BellOff, 
   LogOut, 
-  Share2, 
   DownloadCloud, 
   Smartphone, 
   Send, 
-  Image, 
   ChevronRight,
   Sparkles
 } from 'lucide-react';
@@ -35,9 +33,6 @@ interface SettingsModalProps {
   onLogout: () => void;
   onOpenBackup: () => void;
   onOpenInstallModal?: () => void;
-  onOpenShareModal?: () => void;
-  onOpenImageSearch?: () => void;
-  onOpenSocialCard?: () => void;
   otakuLevel?: {
     level: number;
     title?: string;
@@ -55,9 +50,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onLogout,
   onOpenBackup,
   onOpenInstallModal,
-  onOpenShareModal,
-  onOpenImageSearch,
-  onOpenSocialCard,
   otakuLevel,
 }) => {
   const [notifEnabled, setNotifEnabled] = useState(() => isEpisodeNotificationEnabled());
@@ -241,10 +233,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div className="h-px bg-white/[0.06] w-full" />
 
-          {/* 3. RECURSOS & FERRAMENTAS (Lista Fluída de Toque Confortável) */}
+          {/* 3. APLICATIVO & SISTEMA */}
           <div className="space-y-1">
             <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500 block px-1 pb-1">
-              Recursos & Ferramentas
+              Aplicativo & Sistema
             </span>
 
             {/* Instalar Aplicativo (PWA) */}
@@ -270,85 +262,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <ChevronRight className="w-4 h-4 text-zinc-500 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
               </button>
             )}
-
-            {/* Gerar Card do Perfil (Stories) */}
-            {onOpenSocialCard && (
-              <button
-                type="button"
-                id="btn-settings-profile-card"
-                onClick={() => {
-                  onClose();
-                  onOpenSocialCard();
-                }}
-                className="w-full flex items-center justify-between p-2.5 rounded-2xl hover:bg-white/[0.05] active:bg-white/[0.08] transition-all text-left cursor-pointer group"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <Image className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold text-white block truncate">Card do Perfil (Stories)</span>
-                    <span className="text-[10px] text-zinc-400 block truncate">Gerar imagem para redes sociais</span>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-zinc-500 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
-              </button>
-            )}
-
-            {/* Compartilhar Lista */}
-            {onOpenShareModal && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenShareModal();
-                }}
-                className="w-full flex items-center justify-between p-2.5 rounded-2xl hover:bg-white/[0.05] active:bg-white/[0.08] transition-all text-left cursor-pointer group"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <Share2 className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold text-white block truncate">Compartilhar Minha Lista</span>
-                    <span className="text-[10px] text-zinc-400 block truncate">Link público da sua coleção</span>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-zinc-500 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
-              </button>
-            )}
-
-            {/* Identificar Cena (Trace.moe) */}
-            {onOpenImageSearch && (
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onOpenImageSearch();
-                }}
-                className="w-full flex items-center justify-between p-2.5 rounded-2xl hover:bg-white/[0.05] active:bg-white/[0.08] transition-all text-left cursor-pointer group"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-purple-500/15 text-purple-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <Camera className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <span className="text-xs font-bold text-white block truncate">Achar Cena de Anime</span>
-                    <span className="text-[10px] text-zinc-400 block truncate">Descobrir obra por imagem (Trace.moe)</span>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-zinc-500 group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
-              </button>
-            )}
-          </div>
-
-          <div className="h-px bg-white/[0.06] w-full" />
-
-          {/* 4. SISTEMA & CONTA */}
-          <div className="space-y-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500 block px-1 pb-1">
-              Sistema & Conta
-            </span>
 
             {/* Backup & Migração */}
             <button

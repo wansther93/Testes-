@@ -39,7 +39,6 @@ import { EmptyState } from './components/EmptyState';
 import { BackupModal } from './components/BackupModal';
 import { InstallPromptModal } from './components/InstallPromptModal';
 import { UnifiedFilterModal } from './components/UnifiedFilterModal';
-import { ShareListModal } from './components/ShareListModal';
 import { SharedListPublicView } from './components/SharedListPublicView';
 import { AnimeListHeader } from './components/AnimeListHeader';
 import { AppNavigation, type MainNavTab } from './components/AppNavigation';
@@ -303,13 +302,12 @@ export default function App() {
   const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [isAvatarModalOpen, setIsAvatarModalOpen] = useState(false);
   const [isAdvancedFilterOpen, setIsAdvancedFilterOpen] = useState(false);
-  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isImageSearchModalOpen, setIsImageSearchModalOpen] = useState(false);
   const [isSocialCardModalOpen, setIsSocialCardModalOpen] = useState(false);
   const [socialCardInitialType, setSocialCardInitialType] = useState<CardType>('top5');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [openedFromSettings, setOpenedFromSettings] = useState<
-    'share' | 'imageSearch' | 'socialCard' | 'backup' | 'avatar' | 'install' | null
+    'backup' | 'avatar' | 'install' | null
   >(null);
 
   // Camadas globais de navegação "Voltar" para as abas principais:
@@ -1507,18 +1505,6 @@ export default function App() {
           setOpenedFromSettings('install');
           setIsInstallModalOpen(true);
         }}
-        onOpenShareModal={() => {
-          setOpenedFromSettings('share');
-          setIsShareModalOpen(true);
-        }}
-        onOpenImageSearch={() => {
-          setOpenedFromSettings('imageSearch');
-          setIsImageSearchModalOpen(true);
-        }}
-        onOpenSocialCard={() => {
-          setOpenedFromSettings('socialCard');
-          setIsSocialCardModalOpen(true);
-        }}
         watchingCount={counts.watching}
         totalCount={counts.all}
         otakuLevel={otakuLevelData}
@@ -1771,6 +1757,7 @@ export default function App() {
               onSelectFilter={(f) => setCurrentFilter(f)}
               statusCounts={counts}
               onOpenFiltersModal={() => setIsAdvancedFilterOpen(true)}
+              onOpenImageSearch={() => setIsImageSearchModalOpen(true)}
               activeFilterCount={totalActiveFilterCount}
               selectedGenre={selectedGenre}
               onClearGenre={() => setSelectedGenre(null)}
@@ -1950,35 +1937,10 @@ export default function App() {
         onDeleteAccount={handleDeleteAccount}
       />
 
-      {/* Share List & Public Profile Modal */}
-      <ShareListModal
-        isOpen={isShareModalOpen}
-        onClose={() => {
-          setIsShareModalOpen(false);
-          if (openedFromSettings === 'share') {
-            setOpenedFromSettings(null);
-            setIsSettingsOpen(true);
-          }
-        }}
-        userId={user?.uid || ''}
-        userName={user?.displayName || 'Otaku'}
-        avatarUrl={customAvatarUrl || user?.photoURL || undefined}
-        animes={animes}
-        userProfile={currentUserProfile}
-        onProfileUpdated={(updated) => setCurrentUserProfile(updated)}
-        onOpenProfileSettings={handleOpenAvatarModal}
-      />
-
       {/* Identificador de Cenas de Anime por Imagem (trace.moe) */}
       <ImageAnimeSearchModal
         isOpen={isImageSearchModalOpen}
-        onClose={() => {
-          setIsImageSearchModalOpen(false);
-          if (openedFromSettings === 'imageSearch') {
-            setOpenedFromSettings(null);
-            setIsSettingsOpen(true);
-          }
-        }}
+        onClose={() => setIsImageSearchModalOpen(false)}
         onSelectAnimeForAdd={(title) => handleAddFromExplorer({ title })}
         onOpenDetails={(title) => {
           const matched = animes.find((a) => a.title.toLowerCase() === title.toLowerCase());
@@ -1990,13 +1952,7 @@ export default function App() {
       {/* Gerador de Cards / Stories para Redes Sociais */}
       <SocialCardGeneratorModal
         isOpen={isSocialCardModalOpen}
-        onClose={() => {
-          setIsSocialCardModalOpen(false);
-          if (openedFromSettings === 'socialCard') {
-            setOpenedFromSettings(null);
-            setIsSettingsOpen(true);
-          }
-        }}
+        onClose={() => setIsSocialCardModalOpen(false)}
         animes={animes}
         userProfile={currentUserProfile}
         userName={currentUserProfile?.publicUsername || user?.displayName || 'Otaku'}

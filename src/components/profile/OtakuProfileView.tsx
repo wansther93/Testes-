@@ -25,6 +25,9 @@ import {
   AlertTriangle,
   X,
   Grid3x3,
+  Camera,
+  Image as ImageIcon,
+  Sparkles,
 } from 'lucide-react';
 import { STATUS_CONFIG, type Anime, type AnimeStatus } from '../../types';
 import { useBackLayer } from '../../hooks/useBackNavigation';
@@ -149,6 +152,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   const [isBadgesModalOpen, setIsBadgesModalOpen] = useState(false);
   const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
   const [isVersusModalOpen, setIsVersusModalOpen] = useState(false);
+  const [isShareMenuOpen, setIsShareMenuOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [selectedCollectionAnime, setSelectedCollectionAnime] = useState<Anime | null>(null);
 
@@ -663,6 +667,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     setDeleteReviewError(null);
     setReviewToDelete(null);
   });
+  useBackLayer(isShareMenuOpen, () => setIsShareMenuOpen(false));
 
   // Visitar perfil de outro usuário (memoriza a origem: 'friends' ou 'feed')
   const handleVisitUser = async (
@@ -1173,7 +1178,37 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
               className="w-full h-full object-cover object-center"
             />
           ) : (
-            <div className="w-full h-full bg-gradient-to-b from-neutral-900 to-black" />
+            <div
+              onClick={effectiveIsOwner ? handleOpenEdit : undefined}
+              className={`relative w-full h-full bg-gradient-to-br from-neutral-900 via-[#121216] to-black ${
+                effectiveIsOwner ? 'cursor-pointer group' : ''
+              }`}
+            >
+              {effectiveIsOwner && (
+                <>
+                  <div
+                    className="absolute inset-0 opacity-[0.06] pointer-events-none"
+                    style={{
+                      backgroundImage:
+                        'radial-gradient(circle at 1px 1px, rgba(255,255,255,0.85) 1px, transparent 0)',
+                      backgroundSize: '18px 18px',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleOpenEdit();
+                    }}
+                    className="absolute top-3 right-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/55 hover:bg-black/80 text-neutral-300 hover:text-white text-[11px] font-medium border border-white/10 transition-colors cursor-pointer backdrop-blur-sm"
+                    aria-label="Adicionar capa"
+                  >
+                    <ImageIcon className="w-3 h-3 text-amber-400/90" />
+                    <span>Capa</span>
+                  </button>
+                </>
+              )}
+            </div>
           )}
 
           {/* Seta branca limpa flutuando sobre o banner (sem barra preta extra e sem @nick repetido) */}
@@ -1226,6 +1261,14 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                   </div>
                 )}
               </div>
+              {effectiveIsOwner && !currentDisplayedProfile?.customAvatarUrl && (
+                <span
+                  aria-hidden="true"
+                  className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-amber-400 text-black flex items-center justify-center ring-2 ring-black shadow-md"
+                >
+                  <Camera className="w-3.5 h-3.5" strokeWidth={2.5} />
+                </span>
+              )}
             </button>
 
             <div className="flex-1 grid grid-cols-3 gap-2 pb-1.5 text-center sm:text-left">
@@ -1316,10 +1359,16 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                 <button
                   type="button"
                   id="btn-share-profile-banner"
-                  onClick={handleShareProfile}
-                  className="flex-1 h-9 sm:h-10 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
+                  onClick={() => {
+                    if (onOpenSocialCard) {
+                      setIsShareMenuOpen(true);
+                    } else {
+                      handleShareProfile();
+                    }
+                  }}
+                  className="flex-1 h-9 sm:h-10 px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-[11px] sm:text-xs tracking-tight font-semibold transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
                 >
-                  Compartilhar
+                  Compartilhar/Card
                 </button>
               </>
             ) : (
@@ -2625,6 +2674,80 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
             }
           }}
         />
+      )}
+
+      {/* Seletor rápido: Compartilhar Perfil ou Gerar Card (Stories) */}
+      {isShareMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setIsShareMenuOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Compartilhar ou gerar card do perfil"
+        >
+          <div
+            className="w-full sm:max-w-sm bg-[#09090b] sm:border sm:border-white/10 border-t border-white/10 rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-center pt-2.5 sm:hidden">
+              <div className="w-10 h-1 rounded-full bg-white/15" />
+            </div>
+            <div className="px-5 py-3.5 flex items-center justify-between border-b border-white/[0.06]">
+              <h3 className="text-sm font-bold text-white">Compartilhar perfil</h3>
+              <button
+                type="button"
+                onClick={() => setIsShareMenuOpen(false)}
+                aria-label="Fechar"
+                className="p-1.5 rounded-full hover:bg-white/10 text-neutral-400 hover:text-white transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="divide-y divide-white/[0.06]">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsShareMenuOpen(false);
+                  handleShareProfile();
+                }}
+                className="w-full px-5 py-4 flex items-center gap-3.5 text-left hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-full bg-white/[0.06] flex items-center justify-center text-white shrink-0">
+                  <Share2 className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-semibold text-white block">Compartilhar Perfil</span>
+                  <span className="text-xs text-neutral-400 block truncate">
+                    Enviar link ou copiar endereço do seu perfil
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-neutral-600 shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsShareMenuOpen(false);
+                  onOpenSocialCard?.();
+                }}
+                className="w-full px-5 py-4 flex items-center gap-3.5 text-left hover:bg-white/[0.04] active:bg-white/[0.07] transition-colors cursor-pointer"
+              >
+                <div className="w-10 h-10 rounded-full bg-amber-400/10 flex items-center justify-center text-amber-400 shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span className="text-sm font-semibold text-white block">Card do Perfil (Stories)</span>
+                  <span className="text-xs text-neutral-400 block truncate">
+                    Gerar imagem vertical pronta para postar
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-neutral-600 shrink-0" />
+              </button>
+            </div>
+            <div className="h-3 sm:h-1" />
+          </div>
+        </div>
       )}
     </div>
   );
