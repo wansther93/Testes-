@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import {
   X,
   Star,
@@ -283,6 +284,8 @@ export const CollectionVersusModal: React.FC<CollectionVersusModalProps> = ({
       });
     }
   };
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

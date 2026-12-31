@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { 
   X, 
   Tv, 
@@ -272,6 +273,8 @@ export const AnimeModal: React.FC<AnimeModalProps> = ({
 
     return () => clearTimeout(timer);
   }, [title, isOpen, initialData, originalTitle]);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

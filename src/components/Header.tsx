@@ -13,6 +13,7 @@ interface HeaderProps {
   user: User | null;
   customAvatarUrl?: string;
   onOpenAvatarModal: () => void;
+  onOpenAvatarFromSettings?: () => void;
   onLogout: () => void;
   onOpenBackup: () => void;
   onOpenInstallModal?: () => void;
@@ -40,6 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
   user,
   customAvatarUrl,
   onOpenAvatarModal,
+  onOpenAvatarFromSettings,
   onLogout,
   onOpenBackup,
   onOpenInstallModal,
@@ -381,7 +383,7 @@ export const Header: React.FC<HeaderProps> = ({
         onClose={handleCloseSettings}
         user={user}
         customAvatarUrl={customAvatarUrl}
-        onOpenAvatarModal={onOpenAvatarModal}
+        onOpenAvatarModal={onOpenAvatarFromSettings || onOpenAvatarModal}
         onLogout={onLogout}
         onOpenBackup={onOpenBackup}
         onOpenInstallModal={onOpenInstallModal}

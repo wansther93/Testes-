@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { 
   Plus, 
   Minus, 
@@ -33,6 +34,7 @@ export const AnimeCard = React.memo<AnimeCardProps>(({
   onUpdateEpisode,
 }) => {
   const [showStatusMenu, setShowStatusMenu] = useState(false);
+  useBackLayer(showStatusMenu, () => setShowStatusMenu(false));
   const [isEditingEp, setIsEditingEp] = useState(false);
   const [epInput, setEpInput] = useState(String(anime.currentEpisode));
 

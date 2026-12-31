@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import { X, Star, Search, AlertTriangle, Send, CheckCircle2, Film } from 'lucide-react';
 import type { Anime } from '../../types';
 import { submitAnimeReview, type CommunityReview } from '../../services/communityService';
@@ -56,6 +57,8 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
       setSuccessToast(false);
     }
   }, [isOpen]);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

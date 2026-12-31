@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import { X, Award, Check, Lock, Trophy } from 'lucide-react';
 import type { Achievement } from '../../services/achievementService';
 import { HexBadge, type BadgeTone } from './HexBadge';
@@ -49,6 +50,9 @@ export const BadgesShowcaseModal: React.FC<BadgesShowcaseModalProps> = ({
       setLimitWarning(null);
     }
   }, [isOpen, currentEquippedIds]);
+
+  useBackLayer(isOpen, onClose);
+  useBackLayer(isOpen && Boolean(inspectingBadge), () => setInspectingBadge(null));
 
   if (!isOpen) return null;
 

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import {
   X,
   Camera,
@@ -72,6 +73,9 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
   const { unlockedTitles, lockedTitles } = React.useMemo(() => {
     return getUserUnlockedTitles(userAnimes);
   }, [userAnimes]);
+
+  useBackLayer(isOpen, onClose);
+  useBackLayer(isOpen && showDeleteConfirm, () => setShowDeleteConfirm(false));
 
   if (!isOpen) return null;
 

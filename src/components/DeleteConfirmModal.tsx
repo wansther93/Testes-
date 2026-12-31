@@ -1,4 +1,5 @@
 import React from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 import type { Anime } from '../types';
 
@@ -17,6 +18,8 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
   onConfirm,
   loading,
 }) => {
+  useBackLayer(isOpen && Boolean(anime), onClose);
+
   if (!isOpen || !anime) return null;
 
   return (

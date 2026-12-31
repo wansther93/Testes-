@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import {
   X,
   Tv,
@@ -180,6 +181,8 @@ export const CollectionAnimeModal: React.FC<CollectionAnimeModalProps> = ({
       window.removeEventListener('wanime_rich_data_updated', handleRichDataUpdated);
     };
   }, [isOpen, anime, isOwner]);
+
+  useBackLayer(isOpen && Boolean(anime), onClose);
 
   if (!isOpen || !anime) return null;
 

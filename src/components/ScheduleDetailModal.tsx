@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import {
   X,
   Calendar,
@@ -196,6 +197,9 @@ export const ScheduleDetailModal: React.FC<ScheduleDetailModalProps> = ({
       isMounted = false;
     };
   }, [isOpen, anime, userAnimes]);
+
+  useBackLayer(isOpen && Boolean(anime), onClose);
+  useBackLayer(isOpen && Boolean(anime) && showFinalEpInfo, () => setShowFinalEpInfo(false));
 
   if (!isOpen || !anime) return null;
 

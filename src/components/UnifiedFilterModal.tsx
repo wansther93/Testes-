@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { 
   X, 
   Filter, 
@@ -153,6 +154,8 @@ export const UnifiedFilterModal: React.FC<UnifiedFilterModalProps> = ({
     const q = genreSearch.toLowerCase().trim();
     return list.filter((g) => g.toLowerCase().includes(q));
   }, [genreSearch]);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

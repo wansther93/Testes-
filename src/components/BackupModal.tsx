@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import {
   X,
   Download,
@@ -34,6 +35,8 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   const [message, setMessage] = useState<{ text: string; type: 'success' | 'warning' | 'error' } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

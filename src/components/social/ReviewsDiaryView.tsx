@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import {
   MessageSquare,
   Star,
@@ -67,6 +68,7 @@ export const ReviewsDiaryView: React.FC<ReviewsDiaryViewProps> = ({
   const [filterMode, setFilterMode] = useState<'all' | 'friends' | 'mine'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [isWriteModalOpen, setIsWriteModalOpen] = useState(false);
+  useBackLayer(isWriteModalOpen, () => setIsWriteModalOpen(false));
   const [revealedSpoilers, setRevealedSpoilers] = useState<Set<string>>(new Set());
   
   // Reações locais (concordo / discordo / util)

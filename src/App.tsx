@@ -23,6 +23,7 @@ import type { Anime, AnimeFormData, AnimeSeasonOrArc, AnimeStatus, SortOption, E
 import { getUserProfile, getUserProfileByUsername, saveUserProfile, deleteUserProfile, isDeveloperEmail, type UserProfile } from './services/profileService';
 import { isAiringToday, isAnimeActiveAndAiringToday, getTodayBroadcastName } from './lib/dateUtils';
 import { calculateUserAchievements } from './services/achievementService';
+import { useBackLayer } from './hooks/useBackNavigation';
 import { Header } from './components/Header';
 import { EditProfileModal } from './components/profile/EditProfileModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -307,7 +308,15 @@ export default function App() {
   const [isSocialCardModalOpen, setIsSocialCardModalOpen] = useState(false);
   const [socialCardInitialType, setSocialCardInitialType] = useState<CardType>('top5');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [openedFromSettings, setOpenedFromSettings] = useState<'share' | 'imageSearch' | 'socialCard' | null>(null);
+  const [openedFromSettings, setOpenedFromSettings] = useState<
+    'share' | 'imageSearch' | 'socialCard' | 'backup' | 'avatar' | 'install' | null
+  >(null);
+
+  // Camadas globais de navegação "Voltar" para as abas principais:
+  // - Abas secundárias (Agenda, Notícias, Perfil) voltam para Lista (início)
+  // - Estatísticas (aberta a partir do Perfil) volta para Perfil antes de voltar para Lista
+  useBackLayer(activeTab !== 'list', () => setActiveTab('list'));
+  useBackLayer(activeTab === 'stats', () => setActiveTab('community'));
 
   const handleOpenSocialCard = (type: CardType = 'top5') => {
     setSocialCardInitialType(type);
@@ -1485,9 +1494,19 @@ export default function App() {
         onOpenSettings={() => setIsSettingsOpen(true)}
         onCloseSettings={() => setIsSettingsOpen(false)}
         onOpenAvatarModal={handleOpenAvatarModal}
+        onOpenAvatarFromSettings={() => {
+          setOpenedFromSettings('avatar');
+          setIsAvatarModalOpen(true);
+        }}
         onLogout={handleLogout}
-        onOpenBackup={() => setIsBackupOpen(true)}
-        onOpenInstallModal={() => setIsInstallModalOpen(true)}
+        onOpenBackup={() => {
+          setOpenedFromSettings('backup');
+          setIsBackupOpen(true);
+        }}
+        onOpenInstallModal={() => {
+          setOpenedFromSettings('install');
+          setIsInstallModalOpen(true);
+        }}
         onOpenShareModal={() => {
           setOpenedFromSettings('share');
           setIsShareModalOpen(true);
@@ -1895,7 +1914,13 @@ export default function App() {
       {/* Backup & Export Modal */}
       <BackupModal
         isOpen={isBackupOpen}
-        onClose={() => setIsBackupOpen(false)}
+        onClose={() => {
+          setIsBackupOpen(false);
+          if (openedFromSettings === 'backup') {
+            setOpenedFromSettings(null);
+            setIsSettingsOpen(true);
+          }
+        }}
         animes={animes}
         userId={user?.uid || ''}
       />
@@ -1912,7 +1937,13 @@ export default function App() {
       {/* Modal Moderno Unificado de Edição de Perfil e Avatar */}
       <EditProfileModal
         isOpen={isAvatarModalOpen}
-        onClose={() => setIsAvatarModalOpen(false)}
+        onClose={() => {
+          setIsAvatarModalOpen(false);
+          if (openedFromSettings === 'avatar') {
+            setOpenedFromSettings(null);
+            setIsSettingsOpen(true);
+          }
+        }}
         profile={currentUserProfile}
         userAnimes={animes}
         onSave={handleSaveProfile}
@@ -1977,7 +2008,13 @@ export default function App() {
       {/* PWA Install Prompt Modal */}
       <InstallPromptModal
         isOpen={isInstallModalOpen}
-        onClose={() => setIsInstallModalOpen(false)}
+        onClose={() => {
+          setIsInstallModalOpen(false);
+          if (openedFromSettings === 'install') {
+            setOpenedFromSettings(null);
+            setIsSettingsOpen(true);
+          }
+        }}
         deferredPrompt={deferredPrompt}
       />
     </div>

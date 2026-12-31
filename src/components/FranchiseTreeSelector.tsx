@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { 
   GitBranch, 
   Layers, 
@@ -102,6 +103,10 @@ export const FranchiseTreeSelector: React.FC<FranchiseTreeSelectorProps> = ({
   const [showSuccessToast, setShowSuccessToast] = useState(false);
   const [isDisambiguationModalOpen, setIsDisambiguationModalOpen] = useState(false);
   const [isGuideModalOpen, setIsGuideModalOpen] = useState(false);
+
+  useBackLayer(isTreeSelectorOpen, () => setIsTreeSelectorOpen(false));
+  useBackLayer(showManualEditor, () => setShowManualEditor(false));
+  useBackLayer(isDisambiguationModalOpen, () => setIsDisambiguationModalOpen(false));
 
   // Estados para Filtros de Formato e Seleção da Linha do Tempo
   const [formatFilter, setFormatFilter] = useState<'tv' | 'movie' | 'special'>('tv');

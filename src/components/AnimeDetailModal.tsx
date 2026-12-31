@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import {
   X,
   Plus,
@@ -332,6 +333,9 @@ export const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
       }
     };
   }, [isOpen, anime?.id, anime?.mal_id, anime?.title]);
+
+  useBackLayer(isOpen && Boolean(anime), onClose);
+  useBackLayer(isOpen && Boolean(anime) && showEmbeddedTrailer, () => setShowEmbeddedTrailer(false));
 
   if (!isOpen || !anime) return null;
 

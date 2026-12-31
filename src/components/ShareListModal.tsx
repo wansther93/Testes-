@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { 
   X, 
   Share2, 
@@ -36,6 +37,8 @@ export const ShareListModal: React.FC<ShareListModalProps> = ({
 
   // URL compartilhável direta e funcional
   const shareDirectUrl = `${window.location.origin}/?user=${encodeURIComponent(userId)}`;
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

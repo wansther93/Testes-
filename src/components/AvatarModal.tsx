@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { 
   X, 
   Upload, 
@@ -287,6 +288,9 @@ export const AvatarModal: React.FC<AvatarModalProps> = ({
     const q = favoriteSearchQuery.toLowerCase().trim();
     return animes.filter((a) => a.title.toLowerCase().includes(q));
   }, [animes, favoriteSearchQuery]);
+
+  useBackLayer(isOpen, onClose);
+  useBackLayer(isOpen && showDeleteConfirm, () => setShowDeleteConfirm(false));
 
   if (!isOpen) return null;
 

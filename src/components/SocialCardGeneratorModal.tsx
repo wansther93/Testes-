@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import {
   X,
   Download,
@@ -358,6 +359,8 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
       setIsExporting(false);
     }
   }, [isExporting, handleDownloadImage]);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

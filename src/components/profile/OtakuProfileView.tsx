@@ -27,6 +27,7 @@ import {
   Grid3x3,
 } from 'lucide-react';
 import { STATUS_CONFIG, type Anime, type AnimeStatus } from '../../types';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import type { UserProfile } from '../../services/profileService';
 import {
   calculateUserAchievements,
@@ -123,8 +124,6 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   const [visitedError, setVisitedError] = useState<string | null>(null);
   const visitReturnTabRef = useRef<'friends' | 'feed'>('friends');
   const visitReturnScrollYRef = useRef<number>(0);
-  const visitHistoryPushedRef = useRef(false);
-  const reviewHistoryPushedRef = useRef(false);
 
   // Amigos / Conexões (Central Social Flutuante no Preto Profundo)
   const [friendsViewMode, setFriendsViewMode] = useState<'hub' | 'following_list' | 'followers_list'>('hub');
@@ -234,16 +233,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
       setProfileUserReviews((prev) => prev.filter((r) => r.id !== deletedId));
       setFriendsFeedReviews((prev) => prev.filter((r) => r.id !== deletedId));
       if (selectedFullReviewRef.current?.id === deletedId) {
-        if (
-          typeof window !== 'undefined' &&
-          reviewHistoryPushedRef.current &&
-          window.history.state?.wanimeOverlay === 'full_review'
-        ) {
-          window.history.back();
-        } else {
-          reviewHistoryPushedRef.current = false;
-          setSelectedFullReview(null);
-        }
+        setSelectedFullReview(null);
       }
       if (onReviewDeleted) {
         onReviewDeleted(deletedId);
@@ -660,45 +650,19 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
 
   const openFullReview = useCallback((rev: CommunityReview) => {
     setSelectedFullReview(rev);
-    if (typeof window !== 'undefined' && !reviewHistoryPushedRef.current) {
-      window.history.pushState(
-        { ...(window.history.state || {}), wanimeOverlay: 'full_review' },
-        ''
-      );
-      reviewHistoryPushedRef.current = true;
-    }
   }, []);
 
   const closeFullReview = useCallback(() => {
-    if (
-      typeof window !== 'undefined' &&
-      reviewHistoryPushedRef.current &&
-      window.history.state?.wanimeOverlay === 'full_review'
-    ) {
-      window.history.back();
-      return;
-    }
-    reviewHistoryPushedRef.current = false;
     setSelectedFullReview(null);
   }, []);
 
-  // Suporte ao botão/gesto nativo de Voltar do celular e do navegador
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handlePopState = () => {
-      if (selectedFullReviewRef.current) {
-        reviewHistoryPushedRef.current = false;
-        setSelectedFullReview(null);
-        return;
-      }
-      if (visitedProfileRef.current) {
-        visitHistoryPushedRef.current = false;
-        closeVisitedProfileState();
-      }
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [closeVisitedProfileState]);
+  // Camadas registradas na pilha global de "Voltar" (ordem: perfil visitado -> resenha completa -> confirmar exclusão)
+  useBackLayer(Boolean(visitedProfile), closeVisitedProfileState);
+  useBackLayer(Boolean(selectedFullReview), closeFullReview);
+  useBackLayer(Boolean(reviewToDelete), () => {
+    setDeleteReviewError(null);
+    setReviewToDelete(null);
+  });
 
   // Visitar perfil de outro usuário (memoriza a origem: 'friends' ou 'feed')
   const handleVisitUser = async (
@@ -740,13 +704,6 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
           visitReturnScrollYRef.current = scrollYBeforeVisit;
           visitReturnTabRef.current = origin;
         }
-        if (typeof window !== 'undefined' && !wasVisiting && !visitHistoryPushedRef.current) {
-          window.history.pushState(
-            { ...(window.history.state || {}), wanimeOverlay: 'visit_profile' },
-            ''
-          );
-          visitHistoryPushedRef.current = true;
-        }
         setVisitedProfile(targetProf);
         const animesData = await getPublicUserAnimes(targetProf.userId || rawTarget);
         setVisitedAnimes(animesData);
@@ -764,15 +721,6 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   };
 
   const handleReturnToMyProfile = () => {
-    if (
-      typeof window !== 'undefined' &&
-      visitHistoryPushedRef.current &&
-      window.history.state?.wanimeOverlay === 'visit_profile'
-    ) {
-      window.history.back();
-      return;
-    }
-    visitHistoryPushedRef.current = false;
     closeVisitedProfileState();
   };
 

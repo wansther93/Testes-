@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import {
   X,
   Palette,
@@ -78,6 +79,8 @@ export const CardPersonalizerModal: React.FC<CardPersonalizerModalProps> = ({
   });
 
   const [isSaving, setIsSaving] = useState(false);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

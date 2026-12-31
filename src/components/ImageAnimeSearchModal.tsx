@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import {
   X,
   Upload,
@@ -153,6 +154,8 @@ export const ImageAnimeSearchModal: React.FC<ImageAnimeSearchModalProps> = ({
     setCopiedId(index);
     setTimeout(() => setCopiedId(null), 2000);
   };
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

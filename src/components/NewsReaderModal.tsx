@@ -1,4 +1,5 @@
 import React from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { X, ExternalLink, Calendar, User, Newspaper, BookmarkCheck, Share2, Check } from 'lucide-react';
 import { DEFAULT_NEWS_COVER, type AnimeNewsItem } from '../services/newsService';
 import { copyToClipboard } from '../lib/clipboard';
@@ -15,6 +16,8 @@ export const NewsReaderModal: React.FC<NewsReaderModalProps> = ({ news, onClose 
   React.useEffect(() => {
     setImgError(false);
   }, [news?.id]);
+
+  useBackLayer(Boolean(news), onClose);
 
   if (!news) return null;
 

@@ -24,6 +24,7 @@ import {
   setEpisodeNotificationEnabled,
   sendTestNotification
 } from '../services/notificationService';
+import { useBackLayer } from '../hooks/useBackNavigation';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -70,6 +71,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTestSuccess(false);
     }
   }, [isOpen]);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useBackLayer } from '../../hooks/useBackNavigation';
 import { X, Search, Crown, Star, Trash2, Check, ArrowRight } from 'lucide-react';
 import type { Anime } from '../../types';
 
@@ -26,6 +27,8 @@ export const EditTop5Modal: React.FC<EditTop5ModalProps> = ({
   const [activeSlotIndex, setActiveSlotIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 

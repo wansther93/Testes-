@@ -1,4 +1,5 @@
 import React from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import {
   X,
   CheckCircle2,
@@ -22,6 +23,8 @@ export const FranchiseGuideModal: React.FC<FranchiseGuideModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  useBackLayer(isOpen, onClose);
+
   if (!isOpen) return null;
 
   return (

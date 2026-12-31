@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useBackLayer } from '../hooks/useBackNavigation';
 import { Smartphone, Download, Share, PlusSquare, CheckCircle2, X, Monitor } from 'lucide-react';
 
 interface InstallPromptModalProps {
@@ -31,6 +32,8 @@ export const InstallPromptModal: React.FC<InstallPromptModalProps> = ({
       document.referrer.includes('android-app://');
     setIsStandalone(isStandaloneMode);
   }, []);
+
+  useBackLayer(isOpen, onClose);
 
   if (!isOpen) return null;
 
