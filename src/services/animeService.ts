@@ -699,11 +699,51 @@ export const toggleSeasonWatchedStatus = async (
   }
 };
 
+export interface JsonBackupImportResult {
+  importedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  totalInFile: number;
+}
+
+const VALID_ANIME_STATUSES: ReadonlySet<string> = new Set([
+  'watching',
+  'waiting_new_episodes',
+  'plan_to_watch',
+  'completed',
+  'paused',
+  'dropped',
+  'cancelled',
+]);
+
+const normalizeTitleForDedup = (value: unknown): string => {
+  if (typeof value !== 'string') return '';
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+};
+
+const clipString = (value: unknown, maxLen: number): string => {
+  if (typeof value !== 'string') return '';
+  return value.trim().slice(0, maxLen);
+};
+
 /**
- * Exporta todos os animes do usuário para arquivo JSON de backup
+ * Exporta todos os animes do usuário para arquivo JSON portátil de backup interno (v2)
  */
 export const exportAnimesToJson = (animes: Anime[]): void => {
-  const dataStr = JSON.stringify(animes, null, 2);
+  const portableAnimes = animes.map((anime) => {
+    const { id: _oldId, userId: _oldUserId, ...rest } = anime;
+    return rest;
+  });
+
+  const backupPayload = {
+    app: 'WanimeList',
+    backupVersion: 2,
+    exportedAt: new Date().toISOString(),
+    totalAnimes: portableAnimes.length,
+    animes: portableAnimes,
+  };
+
+  const dataStr = JSON.stringify(backupPayload, null, 2);
   const blob = new Blob([dataStr], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -716,7 +756,7 @@ export const exportAnimesToJson = (animes: Anime[]): void => {
 };
 
 /**
- * Exporta para arquivo CSV (Excel)
+ * Exporta para arquivo CSV (Excel / Google Planilhas)
  */
 export const exportAnimesToCsv = (animes: Anime[]): void => {
   const headers = ['Título', 'Status', 'Temporada/Arco', 'Episódio Atual', 'Total Episódios', 'Nota (1-10)', 'Dia de Lançamento', 'Anotações'];
@@ -744,66 +784,174 @@ export const exportAnimesToCsv = (animes: Anime[]): void => {
 };
 
 /**
- * Importa animes de um arquivo JSON para o usuário atual no Firestore
+ * Importa animes de um arquivo de backup JSON do WanimeList (suporta v2 e formato legado em lista simples).
+ * Preserva todos os campos da lista (incluindo excluídos, duração em minutos, modo de árvore e histórico),
+ * respeita os limites do Firestore e evita duplicar animes já existentes na conta.
  */
-export const importAnimesFromJson = async (userId: string, jsonString: string): Promise<number> => {
-  const parsed = JSON.parse(jsonString);
-  if (!Array.isArray(parsed)) {
-    throw new Error('O arquivo de backup precisa conter uma lista válida de animes.');
+export const importAnimesFromJson = async (
+  userId: string,
+  jsonString: string,
+  onProgress?: (current: number, total: number) => void
+): Promise<JsonBackupImportResult> => {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(jsonString);
+  } catch {
+    throw new Error('Arquivo inválido: não foi possível ler o JSON do backup.');
+  }
+
+  const rawItems: any[] = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.animes)
+      ? parsed.animes
+      : [];
+
+  if (rawItems.length === 0) {
+    throw new Error('O arquivo de backup não contém uma lista válida de animes do WanimeList.');
   }
 
   const animesRef = collection(db, COLLECTION_NAME);
-  const now = new Date().toISOString();
-  let count = 0;
+  const existingMalIds = new Set<number>();
+  const existingTitles = new Set<string>();
 
-  try {
-    for (const item of parsed) {
-      if (!item.title) continue;
-      const numSeason = Number(item.season) || 1;
-      const currentName = (item.currentSeasonName || `Temporada ${numSeason}`).trim();
-      const seasonsList = formatSeasonsData(item.seasons, currentName, item.totalEpisodes);
-
-      const docPayload = sanitizeForFirestore({
-        userId,
-        title: String(item.title).trim(),
-        originalTitle: typeof item.originalTitle === 'string' && item.originalTitle.trim() ? item.originalTitle.trim() : undefined,
-        japaneseTitle: (item.japaneseTitle || '').trim(),
-        alternativeTitles: normalizeAlternativeTitles(item.alternativeTitles),
-        coverUrl: (item.coverUrl || '').trim() || null,
-        bannerUrl: (item.bannerUrl || '').trim() || null,
-        synopsis: (item.synopsis || '').trim() || null,
-        genres: Array.isArray(item.genres) ? item.genres : [],
-        studio: (item.studio || '').trim() || null,
-        format: (item.format || '').trim() || null,
-        source: (item.source || '').trim() || null,
-        releaseYear: item.releaseYear ? Number(item.releaseYear) : null,
-        trailerUrl: (item.trailerUrl || '').trim() || null,
-        season: Math.max(1, numSeason),
-        currentSeasonName: currentName,
-        seasons: seasonsList,
-        currentEpisode: Math.max(0, Number(item.currentEpisode) || 0),
-        totalEpisodes: item.totalEpisodes ? Math.max(1, Number(item.totalEpisodes)) : null,
-        notes: (item.notes || '').trim(),
-        status: item.status || 'watching',
-        rating: item.rating ? Number(item.rating) : null,
-        broadcastDay: item.broadcastDay || null,
-        mal_id: item.mal_id ? Number(item.mal_id) : null,
-        franchiseIds: Array.isArray(item.franchiseIds) ? item.franchiseIds : [],
-        franchiseTitle: (item.franchiseTitle || '').trim() || null,
-        history: Array.isArray(item.history) ? item.history : [],
-        createdAt: item.createdAt || now,
-        updatedAt: now,
-      });
-
-      await addDoc(animesRef, docPayload);
-      count++;
+  // Carrega chaves existentes da conta destino para impedir duplicação
+  const existingSnapshot = await getDocs(query(animesRef, where('userId', '==', userId)));
+  existingSnapshot.forEach((docSnap) => {
+    const data = docSnap.data();
+    const malId = Number(data?.mal_id);
+    if (Number.isFinite(malId) && malId > 0) {
+      existingMalIds.add(malId);
     }
-  } catch (error) {
-    console.error('Erro ao importar animes no Firestore:', error);
-    handleFirestoreError(error, OperationType.CREATE, COLLECTION_NAME);
+    const t = normalizeTitleForDedup(data?.title);
+    const orig = normalizeTitleForDedup(data?.originalTitle);
+    if (t) existingTitles.add(t);
+    if (orig) existingTitles.add(orig);
+  });
+
+  const now = new Date().toISOString();
+  let importedCount = 0;
+  let skippedCount = 0;
+  let failedCount = 0;
+  const totalInFile = rawItems.length;
+
+  for (let i = 0; i < totalInFile; i++) {
+    const item = rawItems[i];
+    onProgress?.(i + 1, totalInFile);
+
+    if (!item || typeof item !== 'object' || !clipString(item.title, 300)) {
+      skippedCount++;
+      continue;
+    }
+
+    const titleClean = clipString(item.title, 300);
+    const originalTitleClean = clipString(item.originalTitle, 300);
+    const malIdNum = item.mal_id !== undefined && item.mal_id !== null ? Number(item.mal_id) : null;
+    const validMalId = malIdNum !== null && Number.isFinite(malIdNum) && malIdNum > 0 ? Math.round(malIdNum) : null;
+
+    const normTitle = normalizeTitleForDedup(titleClean);
+    const normOrig = normalizeTitleForDedup(originalTitleClean);
+
+    const isDuplicate =
+      (validMalId !== null && existingMalIds.has(validMalId)) ||
+      (normTitle !== '' && existingTitles.has(normTitle)) ||
+      (normOrig !== '' && existingTitles.has(normOrig));
+
+    if (isDuplicate) {
+      skippedCount++;
+      continue;
+    }
+
+    const numSeason = Math.max(1, Number(item.season) || 1);
+    const currentName = clipString(item.currentSeasonName, 300) || `Temporada ${numSeason}`;
+    const seasonsList = formatSeasonsData(item.seasons, currentName, item.totalEpisodes).slice(0, 200);
+
+    const rawStatus = typeof item.status === 'string' ? item.status.trim() : '';
+    const safeStatus = VALID_ANIME_STATUSES.has(rawStatus) ? rawStatus : 'watching';
+
+    const durationRaw = Number(item.durationMinutes);
+    const safeDuration = Number.isFinite(durationRaw) && durationRaw > 0 ? Math.round(durationRaw) : null;
+
+    const ratingRaw = item.rating !== undefined && item.rating !== null && item.rating !== '' ? Number(item.rating) : NaN;
+    const safeRating = Number.isFinite(ratingRaw) && ratingRaw >= 0 && ratingRaw <= 10 ? ratingRaw : null;
+
+    const totalEpsRaw = Number(item.totalEpisodes);
+    const safeTotalEps = Number.isFinite(totalEpsRaw) && totalEpsRaw >= 1 ? Math.round(totalEpsRaw) : null;
+
+    const latestEpRaw = item.latestAiredEpisode !== undefined && item.latestAiredEpisode !== null ? Number(item.latestAiredEpisode) : NaN;
+    const safeLatestEp = Number.isFinite(latestEpRaw) && latestEpRaw >= 0 ? Math.round(latestEpRaw) : null;
+
+    const releaseYearRaw = Number(item.releaseYear);
+    const safeReleaseYear = Number.isFinite(releaseYearRaw) && releaseYearRaw > 0 ? Math.round(releaseYearRaw) : null;
+
+    const safeStructureMode =
+      item.structureMode === 'seasons' || item.structureMode === 'arcs'
+        ? item.structureMode
+        : seasonsList.some((s) => s.type === 'arc' || s.name.toLowerCase().includes('arco'))
+          ? 'arcs'
+          : 'seasons';
+
+    const safeHistory = Array.isArray(item.history)
+      ? item.history
+          .filter((h: any) => h && typeof h === 'object')
+          .slice(0, 50)
+      : [];
+
+    const docPayload = sanitizeForFirestore({
+      userId,
+      title: titleClean,
+      originalTitle: originalTitleClean || undefined,
+      japaneseTitle: clipString(item.japaneseTitle, 300),
+      alternativeTitles: normalizeAlternativeTitles(item.alternativeTitles),
+      coverUrl: clipString(item.coverUrl, 500000) || null,
+      bannerUrl: clipString(item.bannerUrl, 500000) || null,
+      synopsis: clipString(item.synopsis, 10000) || null,
+      genres: Array.isArray(item.genres) ? item.genres.slice(0, 50) : [],
+      studio: clipString(item.studio, 200) || null,
+      format: clipString(item.format, 100) || null,
+      source: clipString(item.source, 100) || null,
+      releaseYear: safeReleaseYear,
+      trailerUrl: clipString(item.trailerUrl, 1000) || null,
+      season: numSeason,
+      currentSeasonName: currentName,
+      seasons: seasonsList,
+      currentEpisode: Math.max(0, Number(item.currentEpisode) || 0),
+      totalEpisodes: safeTotalEps,
+      durationMinutes: safeDuration,
+      notes: clipString(item.notes, 5000),
+      status: safeStatus,
+      rating: safeRating,
+      broadcastDay: clipString(item.broadcastDay, 64) || null,
+      structureMode: safeStructureMode,
+      mal_id: validMalId,
+      franchiseIds: Array.isArray(item.franchiseIds) ? item.franchiseIds.slice(0, 500) : [],
+      franchiseTitle: clipString(item.franchiseTitle, 300) || null,
+      excludedFranchiseItems: Array.isArray(item.excludedFranchiseItems) ? item.excludedFranchiseItems.slice(0, 500) : [],
+      latestAiredEpisode: safeLatestEp,
+      airingStatus: clipString(item.airingStatus, 100) || null,
+      lastSyncTimestamp: clipString(item.lastSyncTimestamp, 64) || null,
+      history: safeHistory,
+      createdAt: clipString(item.createdAt, 64) || now,
+      updatedAt: clipString(item.updatedAt, 64) || now,
+    });
+
+    try {
+      await addDoc(animesRef, docPayload);
+      importedCount++;
+      if (validMalId !== null) existingMalIds.add(validMalId);
+      if (normTitle) existingTitles.add(normTitle);
+      if (normOrig) existingTitles.add(normOrig);
+    } catch (error) {
+      console.error(`Erro ao restaurar anime "${titleClean}":`, error);
+      failedCount++;
+    }
   }
 
-  return count;
+  return {
+    importedCount,
+    skippedCount,
+    failedCount,
+    totalInFile,
+  };
 };
 
 /**
