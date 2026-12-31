@@ -154,6 +154,11 @@ export default function App() {
       next.add(tab);
       return next;
     });
+    if (tab === 'community') {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      });
+    }
     if (tab === 'schedule') {
       // Marca a agenda como lida no dia atual
       setLastViewedScheduleDate(todayStr);

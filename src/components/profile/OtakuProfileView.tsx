@@ -14,7 +14,6 @@ import {
   Search,
   Heart,
   ShieldCheck,
-  Flame,
   UserPlus,
   UserCheck,
   ArrowRight,
@@ -114,14 +113,18 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   onOpenEditProfile,
   onOpenSocialCard,
 }) => {
-  // Aba interna estilo Instagram: 'reviews' (Grade 3x3) | 'collection' (Top 5 & Coleção) | 'feed' (Feed Geral & Amigos) | 'friends' (Amigos & Busca)
-  const [profileSectionTab, setProfileSectionTab] = useState<'reviews' | 'collection' | 'feed' | 'friends'>('reviews');
+  // Nova ordem das abas: 1º Top 5 & Coleção ('collection' — padrão) | 2º Feed ('feed') | 3º Minhas Resenhas ('reviews') | 4º Amigos ('friends')
+  const [profileSectionTab, setProfileSectionTab] = useState<'collection' | 'feed' | 'reviews' | 'friends'>('collection');
 
   // Estado de Visita a Perfil de Amigo / Terceiro
   const [visitedProfile, setVisitedProfile] = useState<UserProfile | null>(null);
   const [visitedAnimes, setVisitedAnimes] = useState<Anime[]>([]);
   const [isLoadingVisited, setIsLoadingVisited] = useState(false);
   const [visitedError, setVisitedError] = useState<string | null>(null);
+  const visitReturnTabRef = useRef<'friends' | 'feed'>('friends');
+  const visitReturnScrollYRef = useRef<number>(0);
+  const visitHistoryPushedRef = useRef(false);
+  const reviewHistoryPushedRef = useRef(false);
 
   // Amigos / Conexões (Central Social Flutuante no Preto Profundo)
   const [friendsViewMode, setFriendsViewMode] = useState<'hub' | 'following_list' | 'followers_list'>('hub');
@@ -230,7 +233,18 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
       setCurrentReviews((prev) => prev.filter((r) => r.id !== deletedId));
       setProfileUserReviews((prev) => prev.filter((r) => r.id !== deletedId));
       setFriendsFeedReviews((prev) => prev.filter((r) => r.id !== deletedId));
-      setSelectedFullReview((prev) => (prev?.id === deletedId ? null : prev));
+      if (selectedFullReviewRef.current?.id === deletedId) {
+        if (
+          typeof window !== 'undefined' &&
+          reviewHistoryPushedRef.current &&
+          window.history.state?.wanimeOverlay === 'full_review'
+        ) {
+          window.history.back();
+        } else {
+          reviewHistoryPushedRef.current = false;
+          setSelectedFullReview(null);
+        }
+      }
       if (onReviewDeleted) {
         onReviewDeleted(deletedId);
       }
@@ -614,21 +628,98 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     }
   };
 
-  // Visitar perfil de outro usuário (priorizando userId como chave primária definitiva)
-  const handleVisitUser = async (targetUsernameOrId: string) => {
+  const scrollToTop = useCallback(() => {
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    });
+  }, []);
+
+  const visitedProfileRef = useRef<UserProfile | null>(null);
+  const selectedFullReviewRef = useRef<CommunityReview | null>(null);
+  useEffect(() => {
+    visitedProfileRef.current = visitedProfile;
+  }, [visitedProfile]);
+  useEffect(() => {
+    selectedFullReviewRef.current = selectedFullReview;
+  }, [selectedFullReview]);
+
+  const closeVisitedProfileState = useCallback(() => {
+    const targetScrollY = visitReturnScrollYRef.current;
+    setVisitedProfile(null);
+    setVisitedAnimes([]);
+    setVisitedError(null);
+    setProfileSectionTab(visitReturnTabRef.current);
+    if (typeof window !== 'undefined') {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: targetScrollY, behavior: 'auto' });
+        });
+      });
+    }
+  }, []);
+
+  const openFullReview = useCallback((rev: CommunityReview) => {
+    setSelectedFullReview(rev);
+    if (typeof window !== 'undefined' && !reviewHistoryPushedRef.current) {
+      window.history.pushState(
+        { ...(window.history.state || {}), wanimeOverlay: 'full_review' },
+        ''
+      );
+      reviewHistoryPushedRef.current = true;
+    }
+  }, []);
+
+  const closeFullReview = useCallback(() => {
+    if (
+      typeof window !== 'undefined' &&
+      reviewHistoryPushedRef.current &&
+      window.history.state?.wanimeOverlay === 'full_review'
+    ) {
+      window.history.back();
+      return;
+    }
+    reviewHistoryPushedRef.current = false;
+    setSelectedFullReview(null);
+  }, []);
+
+  // Suporte ao botão/gesto nativo de Voltar do celular e do navegador
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      if (selectedFullReviewRef.current) {
+        reviewHistoryPushedRef.current = false;
+        setSelectedFullReview(null);
+        return;
+      }
+      if (visitedProfileRef.current) {
+        visitHistoryPushedRef.current = false;
+        closeVisitedProfileState();
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [closeVisitedProfileState]);
+
+  // Visitar perfil de outro usuário (memoriza a origem: 'friends' ou 'feed')
+  const handleVisitUser = async (
+    targetUsernameOrId: string,
+    origin: 'friends' | 'feed' = 'friends'
+  ) => {
     if (!targetUsernameOrId) return;
     const rawTarget = targetUsernameOrId.trim();
     const clean = rawTarget.toLowerCase().replace(/^@/, '');
     const myNick = (profile?.publicUsername || '').trim().toLowerCase().replace(/^@/, '');
 
-    // Se for o próprio usuário, apenas volta ao perfil próprio
+    // Se for o próprio usuário, apenas volta ao perfil próprio no topo
     if (rawTarget === currentUserId || clean === myNick || clean === (currentUserId || '').toLowerCase()) {
       setVisitedProfile(null);
       setVisitedAnimes([]);
-      setProfileSectionTab('reviews');
+      setProfileSectionTab('collection');
+      scrollToTop();
       return;
     }
 
+    const scrollYBeforeVisit = typeof window !== 'undefined' ? window.scrollY : 0;
     setIsLoadingVisited(true);
     setVisitedError(null);
     try {
@@ -644,10 +735,23 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
       }
 
       if (targetProf) {
+        const wasVisiting = Boolean(visitedProfileRef.current);
+        if (!wasVisiting) {
+          visitReturnScrollYRef.current = scrollYBeforeVisit;
+          visitReturnTabRef.current = origin;
+        }
+        if (typeof window !== 'undefined' && !wasVisiting && !visitHistoryPushedRef.current) {
+          window.history.pushState(
+            { ...(window.history.state || {}), wanimeOverlay: 'visit_profile' },
+            ''
+          );
+          visitHistoryPushedRef.current = true;
+        }
         setVisitedProfile(targetProf);
         const animesData = await getPublicUserAnimes(targetProf.userId || rawTarget);
         setVisitedAnimes(animesData);
-        setProfileSectionTab('reviews');
+        setProfileSectionTab('collection');
+        scrollToTop();
       } else {
         setVisitedError(`Nenhum perfil público encontrado para "${rawTarget}".`);
       }
@@ -660,10 +764,16 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   };
 
   const handleReturnToMyProfile = () => {
-    setVisitedProfile(null);
-    setVisitedAnimes([]);
-    setVisitedError(null);
-    setProfileSectionTab('reviews');
+    if (
+      typeof window !== 'undefined' &&
+      visitHistoryPushedRef.current &&
+      window.history.state?.wanimeOverlay === 'visit_profile'
+    ) {
+      window.history.back();
+      return;
+    }
+    visitHistoryPushedRef.current = false;
+    closeVisitedProfileState();
   };
 
   // Executa busca global flexível por nicks parecidos
@@ -953,25 +1063,126 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     }
   };
 
-  return (
-    <div className="w-full max-w-4xl mx-auto pb-24 animate-in fade-in duration-200 -mx-1 sm:mx-auto">
-      {/* Faixa limpa de retorno ao visitar perfil de outro usuário */}
-      {isVisiting && (
-        <div className="flex items-center justify-between px-3 py-2.5 border-b border-white/10 bg-black sticky top-0 z-30">
+  const visiblePopularMembers = useMemo(() => {
+    const myNick = effectiveUsername;
+    return popularMembers.filter((m) => {
+      const mNick = (m.publicUsername || '').toLowerCase().replace(/^@/, '');
+      if (effectiveUserId && m.userId === effectiveUserId) return false;
+      if (myNick && mNick === myNick) return false;
+      return true;
+    });
+  }, [popularMembers, effectiveUserId, effectiveUsername]);
+
+  const renderMemberRow = (
+    member: UserProfile,
+    options?: { isFollowingMeBadge?: boolean; showMutualBadge?: boolean; followBackStyle?: boolean }
+  ) => {
+    const cleanNick = (member.publicUsername || '').toLowerCase().replace(/^@/, '');
+    const isFollowedByMe =
+      followingList.includes(cleanNick) ||
+      Boolean(member.userId && followingList.includes(member.userId.toLowerCase()));
+    const isFollowerToo = followerProfiles.some(
+      (f) =>
+        (f.userId && f.userId === member.userId) ||
+        (f.publicUsername && f.publicUsername.toLowerCase().replace(/^@/, '') === cleanNick)
+    );
+    const isMe =
+      Boolean(effectiveUserId && member.userId === effectiveUserId) ||
+      Boolean(effectiveUsername && cleanNick === effectiveUsername);
+
+    const statusTags: string[] = [];
+    if (member.isDeveloperAdmin) statusTags.push('DEV');
+    if (options?.showMutualBadge && isFollowerToo) {
+      statusTags.push('Mútuo');
+    } else if (options?.isFollowingMeBadge && !isFollowedByMe) {
+      statusTags.push('Segue você');
+    }
+
+    return (
+      <div
+        key={member.userId || member.publicUsername}
+        className="py-3 flex items-center justify-between gap-3"
+      >
+        <button
+          type="button"
+          onClick={() => handleVisitUser(member.userId || member.publicUsername, 'friends')}
+          className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer group"
+        >
+          <div className="w-11 h-11 rounded-full overflow-hidden bg-neutral-900 ring-1 ring-white/15 group-hover:ring-amber-400/60 shrink-0 transition-all">
+            {member.customAvatarUrl ? (
+              <img
+                src={member.customAvatarUrl}
+                alt={member.publicUsername}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-xs font-black text-amber-400 bg-amber-400/10">
+                {(member.publicUsername || 'O').slice(0, 2).toUpperCase()}
+              </div>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-sm font-bold text-white group-hover:text-amber-300 truncate transition-colors">
+                {member.publicUsername || `@${cleanNick}`}
+              </span>
+              {statusTags.map((tag) => (
+                <React.Fragment key={tag}>
+                  <span className="text-neutral-600 text-[10px]" aria-hidden="true">·</span>
+                  <span
+                    className={`text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                      tag === 'DEV'
+                        ? 'text-purple-300'
+                        : tag === 'Segue você'
+                          ? 'text-emerald-400'
+                          : 'text-amber-400'
+                    }`}
+                  >
+                    {tag}
+                  </span>
+                </React.Fragment>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 min-w-0">
+              <span className="truncate">@{cleanNick}</span>
+              {member.honoraryTitle && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="truncate text-neutral-400">{member.honoraryTitle}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </button>
+
+        {!isMe && (
           <button
             type="button"
-            onClick={handleReturnToMyProfile}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-white hover:text-amber-300 transition-colors cursor-pointer min-h-[36px]"
+            onClick={() => handleToggleFollowUser(member.userId || member.publicUsername)}
+            className={`h-8 px-3.5 rounded-xl text-xs font-semibold shrink-0 transition-colors cursor-pointer active:scale-95 whitespace-nowrap ${
+              isFollowedByMe
+                ? 'bg-white/[0.08] hover:bg-rose-500/20 text-neutral-200 hover:text-rose-200'
+                : options?.followBackStyle
+                  ? 'bg-emerald-400 hover:bg-emerald-300 text-neutral-950 font-bold'
+                  : 'bg-amber-400 hover:bg-amber-300 text-neutral-950 font-bold'
+            }`}
           >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Voltar</span>
+            {isFollowedByMe
+              ? 'Seguindo'
+              : options?.followBackStyle
+                ? 'Seguir de volta'
+                : 'Seguir'}
           </button>
-          <span className="text-xs font-bold text-neutral-400 truncate max-w-[55%]">
-            @{currentDisplayedProfile?.publicUsername?.replace(/^@/, '') || 'Visitante'}
-          </span>
-        </div>
-      )}
+        )}
+      </div>
+    );
+  };
 
+  return (
+    <div className="w-full max-w-4xl mx-auto pb-24 animate-in fade-in duration-200 -mx-1 sm:mx-auto">
       {/* Aviso de erro de busca de perfil */}
       {visitedError && (
         <div className="mx-3 mt-3 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 flex items-center gap-2">
@@ -1016,6 +1227,24 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
           ) : (
             <div className="w-full h-full bg-gradient-to-b from-neutral-900 to-black" />
           )}
+
+          {/* Seta branca limpa flutuando sobre o banner (sem barra preta extra e sem @nick repetido) */}
+          {isVisiting && (
+            <button
+              type="button"
+              onClick={handleReturnToMyProfile}
+              aria-label="Voltar"
+              title="Voltar"
+              className="absolute top-3 left-3 z-20 w-10 h-10 flex items-center justify-center rounded-full bg-black/25 hover:bg-black/45 text-white transition-colors cursor-pointer active:scale-95 ring-1 ring-black/40"
+            >
+              <ArrowLeft
+                className="w-5 h-5"
+                strokeWidth={2.5}
+                style={{ filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.9)) drop-shadow(0 0 1px rgba(0,0,0,0.95))' }}
+              />
+            </button>
+          )}
+
           <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black via-black/60 to-transparent pointer-events-none" />
         </div>
 
@@ -1143,29 +1372,6 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                   className="flex-1 h-9 sm:h-10 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer active:scale-[0.98] whitespace-nowrap"
                 >
                   Compartilhar
-                </button>
-                <button
-                  type="button"
-                  id="btn-write-review-header"
-                  onClick={() => setIsWriteReviewOpen(true)}
-                  title="Escrever resenha"
-                  aria-label="Escrever resenha"
-                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 flex items-center justify-center shrink-0 transition-colors cursor-pointer active:scale-95"
-                >
-                  <Plus className="w-5 h-5 stroke-[2.5]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setProfileSectionTab('friends')}
-                  title="Amigos e buscar membros"
-                  aria-label="Amigos e buscar membros"
-                  className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer active:scale-95 ${
-                    profileSectionTab === 'friends'
-                      ? 'bg-white text-black'
-                      : 'bg-white/[0.08] hover:bg-white/[0.14] text-white'
-                  }`}
-                >
-                  <UserPlus className="w-4 h-4" />
                 </button>
               </>
             ) : (
@@ -1306,26 +1512,12 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Barra de ícones rente (idêntica ao ritmo limpo do Instagram, zero pills) */}
+        {/* Barra de ícones rente — 1º Top 5 & Coleção | 2º Feed | 3º Minhas Resenhas | 4º Amigos */}
         <div
           className={`grid border-y border-white/10 bg-black ${
             effectiveIsOwner ? 'grid-cols-4' : 'grid-cols-2'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => setProfileSectionTab('reviews')}
-            aria-label="Resenhas"
-            title="Resenhas"
-            className={`min-h-[46px] flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
-              profileSectionTab === 'reviews'
-                ? 'border-amber-400 text-white'
-                : 'border-transparent text-neutral-500 hover:text-neutral-300'
-            }`}
-          >
-            <Grid3x3 className="w-5 h-5" />
-          </button>
-
           <button
             type="button"
             onClick={() => setProfileSectionTab('collection')}
@@ -1344,8 +1536,8 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
             <button
               type="button"
               onClick={() => setProfileSectionTab('feed')}
-              aria-label="Feed da Comunidade e Amigos"
-              title="Feed"
+              aria-label="Feed de Resenhas"
+              title="Resenhas"
               className={`min-h-[46px] flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
                 profileSectionTab === 'feed'
                   ? 'border-amber-400 text-white'
@@ -1355,6 +1547,20 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
               <MessageSquare className="w-5 h-5" />
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setProfileSectionTab('reviews')}
+            aria-label={effectiveIsOwner ? 'Minhas Resenhas' : 'Resenhas'}
+            title={effectiveIsOwner ? 'Minhas Resenhas' : 'Resenhas'}
+            className={`min-h-[46px] flex items-center justify-center border-b-2 transition-colors cursor-pointer ${
+              profileSectionTab === 'reviews'
+                ? 'border-amber-400 text-white'
+                : 'border-transparent text-neutral-500 hover:text-neutral-300'
+            }`}
+          >
+            <Grid3x3 className="w-5 h-5" />
+          </button>
 
           {effectiveIsOwner && (
             <button
@@ -1421,7 +1627,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                 <button
                   key={rev.id}
                   type="button"
-                  onClick={() => setSelectedFullReview(rev)}
+                  onClick={() => openFullReview(rev)}
                   title={`${rev.animeTitle} — ${Number(rev.rating).toFixed(1)}`}
                   className="group relative aspect-[3/4] w-full overflow-hidden bg-neutral-900 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                 >
@@ -1614,17 +1820,16 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               {isOwner && (
                 <button
                   type="button"
                   id="btn-write-review-feed"
                   onClick={() => setIsWriteReviewOpen(true)}
-                  title="Escrever resenha"
-                  aria-label="Escrever resenha"
-                  className="p-2 rounded-lg text-amber-400 hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 text-amber-300 text-xs font-bold transition-colors cursor-pointer active:scale-95 whitespace-nowrap"
                 >
-                  <Plus className="w-4 h-4 stroke-[2.5]" />
+                  <span>Escrever</span>
+                  <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
                 </button>
               )}
               <button
@@ -1802,7 +2007,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                           type="button"
                           onClick={() => {
                             if (rev.source === 'wanime' && (rev.userId || rev.userNick)) {
-                              handleVisitUser(rev.userId || rev.userNick || '');
+                              handleVisitUser(rev.userId || rev.userNick || '', 'feed');
                             }
                           }}
                           className={`w-8 h-8 rounded-full overflow-hidden bg-neutral-900 shrink-0 ${
@@ -1828,7 +2033,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                             <span
                               onClick={() => {
                                 if (rev.source === 'wanime' && (rev.userId || rev.userNick)) {
-                                  handleVisitUser(rev.userId || rev.userNick || '');
+                                  handleVisitUser(rev.userId || rev.userNick || '', 'feed');
                                 }
                               }}
                               className={`font-bold text-white truncate max-w-[140px] sm:max-w-[200px] ${
@@ -1868,7 +2073,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
 
                     {/* Capa + título + texto diretamente no fundo preto */}
                     <div
-                      onClick={() => setSelectedFullReview(rev)}
+                      onClick={() => openFullReview(rev)}
                       className="flex items-start gap-3 cursor-pointer group"
                     >
                       <div
@@ -1966,16 +2171,16 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
         </div>
       )}
 
-      {/* ABA D: AMIGOS & CONEXÕES */}
+      {/* ABA D: AMIGOS & CONEXÕES (VISUAL ABERTO NO PRETO PURO, SEM CAIXAS) */}
       {profileSectionTab === 'friends' && (
-        <div className="px-3 sm:px-6 pt-4 space-y-5 animate-in fade-in duration-200">
-          {/* BARRA DE ENTRADA / RADAR FLUTUANTE NO PRETO PURO */}
-          <div className="flex items-center gap-2">
+        <div className="animate-in fade-in duration-200">
+          {/* Barra de busca limpa */}
+          <div className="px-4 sm:px-6 pt-3.5 pb-2 flex items-center gap-2">
             <div className="relative flex-1">
-              <Search className="w-4 h-4 text-amber-400/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                placeholder="Buscar membro por @nick (ex: lansky)..."
+                placeholder="Buscar membro por @nick..."
                 value={memberSearchQuery}
                 onChange={(e) => {
                   setMemberSearchQuery(e.target.value);
@@ -1988,14 +2193,14 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                     handleExecuteSearch();
                   }
                 }}
-                className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-neutral-950/90 border border-white/10 hover:border-amber-400/40 focus:border-amber-400 text-white text-xs placeholder:text-neutral-500 focus:outline-none transition-all shadow-inner"
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.09] text-white text-xs sm:text-sm placeholder:text-neutral-500 focus:outline-none focus:ring-1 focus:ring-amber-400/70 transition-colors"
               />
               {memberSearchQuery && (
                 <button
                   type="button"
                   onClick={handleClearSearch}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white p-1 cursor-pointer transition-colors"
-                  title="Limpar busca"
+                  aria-label="Limpar busca"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white p-1 cursor-pointer transition-colors"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2006,600 +2211,149 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
               type="button"
               onClick={handleExecuteSearch}
               disabled={!memberSearchQuery.trim() || isSearchingMember}
-              className="px-4 py-2.5 rounded-2xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-neutral-950 font-black text-xs transition-all disabled:opacity-40 disabled:pointer-events-none cursor-pointer shadow-lg shadow-amber-400/20 flex items-center gap-1.5 shrink-0"
+              className="h-10 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 active:scale-95 text-neutral-950 font-bold text-xs transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer flex items-center gap-1.5 shrink-0"
             >
               {isSearchingMember ? (
                 <div className="w-3.5 h-3.5 border-2 border-neutral-950 border-t-transparent rounded-full animate-spin" />
               ) : (
-                <Search className="w-3.5 h-3.5" />
+                <span>Buscar</span>
               )}
-              <span>Encontrar</span>
             </button>
           </div>
 
-          {/* MENSAGEM DE ERRO FLUTUANTE */}
-          {visitedError && (
-            <div className="p-3 rounded-2xl bg-red-500/10 border border-red-500/25 text-red-300 text-xs flex items-center justify-between animate-in fade-in">
-              <span>{visitedError}</span>
-              <button
-                type="button"
-                onClick={() => setVisitedError(null)}
-                className="text-red-400 hover:text-white p-0.5 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* ========================================================================= */}
-          {/* MODO 1: RESULTADOS DA BUSCA (SE O USUÁRIO CLICOU EM ENCONTRAR) */}
-          {/* ========================================================================= */}
           {hasSearched ? (
-            <div className="space-y-3 animate-in fade-in duration-200">
-              <div className="flex items-center justify-between px-1">
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-                  <span className="text-xs font-black text-white">
-                    Perfis encontrados para "{memberSearchQuery.trim()}"
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 text-[10px] font-black border border-amber-400/25">
-                    {searchResults?.length || 0}
-                  </span>
-                </div>
-
+            <div className="px-4 sm:px-6 pt-2 animate-in fade-in duration-200">
+              <div className="flex items-center justify-between pb-2 border-b border-white/10">
+                <span className="text-xs text-neutral-400">
+                  Resultados para <strong className="text-white">"{memberSearchQuery.trim()}"</strong>
+                  <span aria-hidden="true"> · </span>
+                  <span className="tabular-nums">{searchResults?.length || 0}</span>
+                </span>
                 <button
                   type="button"
                   onClick={handleClearSearch}
-                  className="text-xs text-neutral-400 hover:text-white flex items-center gap-1 px-2 py-1 rounded-xl bg-white/5 hover:bg-white/10 transition-colors cursor-pointer"
+                  className="text-xs font-semibold text-amber-400 hover:text-amber-300 cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>Voltar</span>
+                  Limpar
                 </button>
               </div>
 
               {!searchResults || searchResults.length === 0 ? (
-                <div className="p-8 rounded-3xl bg-neutral-950/70 border border-white/5 text-center text-neutral-400 text-xs space-y-1.5">
-                  <p className="font-bold text-white text-sm">Nenhum membro encontrado.</p>
-                  <p className="text-[11px] text-neutral-500">
-                    Tente digitar uma parte diferente do @nickname ou nome.
+                <div className="py-12 text-center space-y-1">
+                  <p className="text-sm font-bold text-white">Nenhum membro encontrado</p>
+                  <p className="text-xs text-neutral-500">
+                    Tente digitar outra parte do @nick ou nome.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {searchResults.map((member) => {
-                    const cleanNick = (member.publicUsername || '').toLowerCase().replace(/^@/, '');
-                    const isFollowedByMe =
-                      followingList.includes(cleanNick) ||
-                      (member.userId && followingList.includes(member.userId.toLowerCase()));
-                    const isFollowingMe = followerProfiles.some(
-                      (f) =>
-                        (f.userId && f.userId === member.userId) ||
-                        (f.publicUsername &&
-                          f.publicUsername.toLowerCase().replace(/^@/, '') === cleanNick)
-                    );
-                    const isMe =
-                      member.userId === effectiveUserId ||
-                      cleanNick === (profile?.publicUsername || '').toLowerCase().replace(/^@/, '');
-
-                    return (
-                      <div
-                        key={member.userId || member.publicUsername}
-                        className="relative overflow-hidden rounded-2xl bg-neutral-950 border border-white/10 hover:border-amber-400/40 p-3 transition-all duration-200 flex items-center justify-between gap-3 shadow-lg group"
-                      >
-                        {/* Mini banner de fundo idêntico à referência aprovada */}
-                        {member.customBannerUrl && (
-                          <div
-                            className="absolute inset-0 opacity-20 bg-cover bg-center pointer-events-none"
-                            style={{ backgroundImage: `url(${member.customBannerUrl})` }}
-                          />
-                        )}
-
-                        <div
-                          onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                          className="flex items-center gap-3 min-w-0 cursor-pointer flex-1 relative z-10"
-                        >
-                          <div className="w-11 h-11 rounded-full overflow-hidden bg-neutral-900 border-2 border-amber-400/40 group-hover:border-amber-400 shrink-0 relative shadow-md transition-colors">
-                            {member.customAvatarUrl ? (
-                              <img
-                                src={member.customAvatarUrl}
-                                alt={member.publicUsername}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-xs font-black text-amber-400 bg-amber-400/10">
-                                {(member.publicUsername || 'O').slice(0, 2).toUpperCase()}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="text-xs sm:text-sm font-black text-white group-hover:text-amber-300 truncate transition-colors">
-                                {member.publicUsername}
-                              </span>
-
-                              {member.isDeveloperAdmin && (
-                                <span className="px-1.5 py-0.2 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[8px] font-black uppercase tracking-wider">
-                                  DEV
-                                </span>
-                              )}
-
-                              {isFollowingMe && !isFollowedByMe && (
-                                <span className="px-1.5 py-0.2 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px] font-bold">
-                                  Segue você
-                                </span>
-                              )}
-
-                              {isFollowingMe && isFollowedByMe && (
-                                <span className="px-1.5 py-0.2 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[9px] font-bold">
-                                  Mútuo
-                                </span>
-                              )}
-                            </div>
-
-                            <span className="text-[11px] text-neutral-400 truncate block">
-                              @{cleanNick}
-                            </span>
-
-                            {member.honoraryTitle && (
-                              <span className="text-[10px] text-amber-400/80 truncate block font-medium">
-                                ✦ {member.honoraryTitle}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0 relative z-10">
-                          {!isMe && (
-                            <button
-                              type="button"
-                              onClick={() => handleToggleFollowUser(member.userId || member.publicUsername)}
-                              className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer select-none active:scale-95 shadow-sm ${
-                                isFollowedByMe
-                                  ? 'bg-neutral-900 hover:bg-red-500/20 hover:text-red-300 text-neutral-300 border border-white/10 hover:border-red-500/30'
-                                  : 'bg-amber-400 hover:bg-amber-300 text-neutral-950 shadow-amber-400/15'
-                              }`}
-                            >
-                              {isFollowedByMe ? 'Seguindo' : 'Seguir'}
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                            className="p-2 rounded-xl bg-neutral-900/80 hover:bg-amber-400 hover:text-neutral-950 text-neutral-300 transition-all cursor-pointer"
-                            title="Ver perfil"
-                          >
-                            <ChevronRight className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="divide-y divide-white/10">
+                  {searchResults.map((member) =>
+                    renderMemberRow(member, { isFollowingMeBadge: true, showMutualBadge: true })
+                  )}
                 </div>
               )}
             </div>
           ) : (
-            /* ========================================================================= */
-            /* MODO 2: HUB SOCIAL FLUTUANTE (OS DOIS POLOS + CARROSSEL HORIZONTAL) */
-            /* ========================================================================= */
-            <div className="space-y-6 animate-in fade-in duration-200">
-              {/* OS DOIS POLOS DE CONEXÃO (CARDS GÊMEOS COMPACTOS E SIMÉTRICOS) */}
-              <div className="grid grid-cols-2 gap-2.5">
-                {/* POLO 1: QUEM VOCÊ SEGUE */}
-                <div
-                  onClick={() => setFriendsViewMode(friendsViewMode === 'following_list' ? 'hub' : 'following_list')}
-                  className={`p-3 rounded-2xl cursor-pointer transition-all duration-200 relative overflow-hidden flex items-center justify-between gap-2.5 ${
+            <div className="animate-in fade-in duration-200">
+              {/* Sub-abas limpas com sublinhado: Destaques | Seguindo | Seguidores */}
+              <div className="px-4 sm:px-6 flex items-center gap-5 border-b border-white/10 overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => setFriendsViewMode('hub')}
+                  className={`py-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    friendsViewMode === 'hub'
+                      ? 'border-white text-white'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-300'
+                  }`}
+                >
+                  Destaques
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFriendsViewMode('following_list')}
+                  className={`py-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
                     friendsViewMode === 'following_list'
-                      ? 'bg-neutral-900 border border-amber-400 shadow-lg shadow-amber-400/10'
-                      : 'bg-neutral-950/90 border border-white/10 hover:border-amber-400/40 hover:bg-neutral-900/60'
+                      ? 'border-white text-white'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-amber-400 shrink-0">
-                      <UserCheck className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="text-xs font-black text-white truncate">Seguindo</h4>
-                      <p className="text-[10px] text-neutral-400 truncate">
-                        {followingList.length === 0 ? 'Nenhum amigo' : `${followingList.length} amigos`}
-                      </p>
-                    </div>
-                  </div>
+                  Seguindo <span className="text-neutral-500 font-normal ml-0.5">{followingList.length}</span>
+                </button>
 
-                  <span className="text-base font-black text-amber-400 shrink-0">
-                    {followingList.length}
-                  </span>
-                </div>
-
-                {/* POLO 2: SEUS SEGUIDORES */}
-                <div
-                  onClick={() => setFriendsViewMode(friendsViewMode === 'followers_list' ? 'hub' : 'followers_list')}
-                  className={`p-3 rounded-2xl cursor-pointer transition-all duration-200 relative overflow-hidden flex items-center justify-between gap-2.5 ${
+                <button
+                  type="button"
+                  onClick={() => setFriendsViewMode('followers_list')}
+                  className={`py-3 text-xs sm:text-sm font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
                     friendsViewMode === 'followers_list'
-                      ? 'bg-neutral-900 border border-emerald-400 shadow-lg shadow-emerald-400/10'
-                      : 'bg-neutral-950/90 border border-white/10 hover:border-emerald-400/40 hover:bg-neutral-900/60'
+                      ? 'border-white text-white'
+                      : 'border-transparent text-neutral-500 hover:text-neutral-300'
                   }`}
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-400/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 shrink-0">
-                      <Users className="w-4 h-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <h4 className="text-xs font-black text-white truncate">Seguidores</h4>
-                      <p className="text-[10px] text-neutral-400 truncate">
-                        {followerProfiles.length === 0 ? 'Nenhum fã' : `${followerProfiles.length} seguidores`}
-                      </p>
-                    </div>
-                  </div>
-
-                  <span className="text-base font-black text-emerald-400 shrink-0">
-                    {followerProfiles.length}
-                  </span>
-                </div>
+                  Seguidores <span className="text-neutral-500 font-normal ml-0.5">{followerProfiles.length}</span>
+                </button>
               </div>
 
-              {/* EXPANSÃO CONDICIONAL: LISTA COMPLETA SELECIONADA */}
-              {friendsViewMode === 'following_list' && (
-                <div className="space-y-3 animate-in fade-in duration-200">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-xs font-black text-amber-400 flex items-center gap-1.5">
-                      <UserCheck className="w-4 h-4" />
-                      Todos os membros que você segue ({followedProfiles.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFriendsViewMode('hub')}
-                      className="text-xs text-neutral-400 hover:text-white px-2 py-1 rounded-lg bg-white/5"
-                    >
-                      Fechar
-                    </button>
-                  </div>
+              {/* Lista aberta em preto puro (sem caixas quadradas) */}
+              <div className="px-4 sm:px-6">
+                {friendsViewMode === 'hub' && (
+                  visiblePopularMembers.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-neutral-500">
+                      Nenhum outro membro em destaque no momento.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-white/10">
+                      {visiblePopularMembers.map((member) =>
+                        renderMemberRow(member, { showMutualBadge: true })
+                      )}
+                    </div>
+                  )
+                )}
 
-                  {isLoadingFollowed ? (
-                    <div className="p-8 rounded-3xl bg-neutral-950/70 border border-white/5 text-center text-neutral-400 text-xs">
+                {friendsViewMode === 'following_list' && (
+                  isLoadingFollowed ? (
+                    <div className="py-12 text-center text-xs text-neutral-500">
                       Carregando amigos...
                     </div>
                   ) : followedProfiles.length === 0 ? (
-                    <div className="p-8 rounded-3xl bg-neutral-950/70 border border-white/5 text-center text-neutral-400 text-xs">
-                      Você ainda não segue ninguém. Veja os destaques recomendados abaixo!
+                    <div className="py-12 text-center space-y-2">
+                      <p className="text-sm font-bold text-neutral-200">Você ainda não segue ninguém</p>
+                      <button
+                        type="button"
+                        onClick={() => setFriendsViewMode('hub')}
+                        className="text-xs font-semibold text-amber-400 hover:text-amber-300 cursor-pointer"
+                      >
+                        Ver membros em destaque →
+                      </button>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {followedProfiles.map((member) => {
-                        const cleanNick = (member.publicUsername || '').toLowerCase().replace(/^@/, '');
-                        const isFollowerToo = followerProfiles.some(
-                          (f) =>
-                            (f.userId && f.userId === member.userId) ||
-                            (f.publicUsername &&
-                              f.publicUsername.toLowerCase().replace(/^@/, '') === cleanNick)
-                        );
-
-                        return (
-                          <div
-                            key={member.userId || member.publicUsername}
-                            className="relative overflow-hidden rounded-2xl bg-neutral-950 border border-white/10 hover:border-amber-400/40 p-3 transition-all duration-200 flex items-center justify-between gap-3 shadow-lg group"
-                          >
-                            {member.customBannerUrl && (
-                              <div
-                                className="absolute inset-0 opacity-20 bg-cover bg-center pointer-events-none"
-                                style={{ backgroundImage: `url(${member.customBannerUrl})` }}
-                              />
-                            )}
-
-                            <div
-                              onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                              className="flex items-center gap-3 min-w-0 cursor-pointer flex-1 relative z-10"
-                            >
-                              <div className="w-11 h-11 rounded-full overflow-hidden bg-neutral-900 border-2 border-amber-400/40 group-hover:border-amber-400 shrink-0 relative shadow-md transition-colors">
-                                {member.customAvatarUrl ? (
-                                  <img
-                                    src={member.customAvatarUrl}
-                                    alt={member.publicUsername}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-xs font-black text-amber-400 bg-amber-400/10">
-                                    {(member.publicUsername || 'O').slice(0, 2).toUpperCase()}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs sm:text-sm font-black text-white group-hover:text-amber-300 truncate transition-colors">
-                                    {member.publicUsername}
-                                  </span>
-
-                                  {member.isDeveloperAdmin && (
-                                    <span className="px-1.5 py-0.2 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[8px] font-black uppercase tracking-wider">
-                                      DEV
-                                    </span>
-                                  )}
-
-                                  {isFollowerToo && (
-                                    <span className="px-1.5 py-0.2 rounded-md bg-amber-400/15 border border-amber-400/30 text-amber-300 text-[9px] font-black shrink-0">
-                                      Mútuo
-                                    </span>
-                                  )}
-                                </div>
-
-                                <span className="text-[11px] text-neutral-400 truncate block">
-                                  @{cleanNick}
-                                </span>
-
-                                {member.honoraryTitle && (
-                                  <span className="text-[10px] text-amber-400/80 truncate block font-medium">
-                                    ✦ {member.honoraryTitle}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 shrink-0 relative z-10">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleFollowUser(member.userId || member.publicUsername)}
-                                title="Deixar de seguir"
-                                className="px-3 py-1.5 rounded-xl bg-neutral-900 hover:bg-red-500/20 hover:text-red-300 text-neutral-400 border border-white/10 hover:border-red-500/30 text-[11px] font-black transition-all cursor-pointer active:scale-95"
-                              >
-                                Seguindo
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                                className="p-2 rounded-xl bg-neutral-900/80 hover:bg-amber-400 hover:text-neutral-950 text-neutral-300 transition-all cursor-pointer"
-                                title="Ver perfil completo"
-                              >
-                                <ChevronRight className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                    <div className="divide-y divide-white/10">
+                      {followedProfiles.map((member) =>
+                        renderMemberRow(member, { showMutualBadge: true })
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
+                  )
+                )}
 
-              {friendsViewMode === 'followers_list' && (
-                <div className="space-y-3 animate-in fade-in duration-200">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-xs font-black text-emerald-400 flex items-center gap-1.5">
-                      <Users className="w-4 h-4" />
-                      Membros que seguem você ({followerProfiles.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setFriendsViewMode('hub')}
-                      className="text-xs text-neutral-400 hover:text-white px-2 py-1 rounded-lg bg-white/5"
-                    >
-                      Fechar
-                    </button>
-                  </div>
-
-                  {isLoadingFollowers ? (
-                    <div className="p-8 rounded-3xl bg-neutral-950/70 border border-white/5 text-center text-neutral-400 text-xs">
+                {friendsViewMode === 'followers_list' && (
+                  isLoadingFollowers ? (
+                    <div className="py-12 text-center text-xs text-neutral-500">
                       Carregando seguidores...
                     </div>
                   ) : followerProfiles.length === 0 ? (
-                    <div className="p-8 rounded-3xl bg-neutral-950/70 border border-white/5 text-center text-neutral-400 text-xs">
-                      Nenhum seguidor ainda. Compartilhe seu perfil para ser acompanhado!
+                    <div className="py-12 text-center space-y-1">
+                      <p className="text-sm font-bold text-neutral-200">Nenhum seguidor ainda</p>
+                      <p className="text-xs text-neutral-500">
+                        Compartilhe seu perfil para ser acompanhado.
+                      </p>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {followerProfiles.map((member) => {
-                        const cleanNick = (member.publicUsername || '').toLowerCase().replace(/^@/, '');
-                        const isFollowingBack =
-                          followingList.includes(cleanNick) ||
-                          (member.userId && followingList.includes(member.userId.toLowerCase()));
-
-                        return (
-                          <div
-                            key={member.userId || member.publicUsername}
-                            className="relative overflow-hidden rounded-2xl bg-neutral-950 border border-white/10 hover:border-emerald-400/40 p-3 transition-all duration-200 flex items-center justify-between gap-3 shadow-lg group"
-                          >
-                            {member.customBannerUrl && (
-                              <div
-                                className="absolute inset-0 opacity-20 bg-cover bg-center pointer-events-none"
-                                style={{ backgroundImage: `url(${member.customBannerUrl})` }}
-                              />
-                            )}
-
-                            <div
-                              onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                              className="flex items-center gap-3 min-w-0 cursor-pointer flex-1 relative z-10"
-                            >
-                              <div className="w-11 h-11 rounded-full overflow-hidden bg-neutral-900 border-2 border-emerald-400/40 group-hover:border-emerald-400 shrink-0 relative shadow-md transition-colors">
-                                {member.customAvatarUrl ? (
-                                  <img
-                                    src={member.customAvatarUrl}
-                                    alt={member.publicUsername}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-xs font-black text-emerald-400 bg-emerald-400/10">
-                                    {(member.publicUsername || 'O').slice(0, 2).toUpperCase()}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-xs sm:text-sm font-black text-white group-hover:text-emerald-300 truncate transition-colors">
-                                    {member.publicUsername}
-                                  </span>
-
-                                  {member.isDeveloperAdmin && (
-                                    <span className="px-1.5 py-0.2 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[8px] font-black uppercase tracking-wider">
-                                      DEV
-                                    </span>
-                                  )}
-
-                                  <span className="px-1.5 py-0.2 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[9px] font-black shrink-0">
-                                    Segue você
-                                  </span>
-                                </div>
-
-                                <span className="text-[11px] text-neutral-400 truncate block">
-                                  @{cleanNick}
-                                </span>
-
-                                {member.honoraryTitle && (
-                                  <span className="text-[10px] text-neutral-500 truncate block font-medium">
-                                    ✦ {member.honoraryTitle}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-1.5 shrink-0 relative z-10">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleFollowUser(member.userId || member.publicUsername)}
-                                className={`px-3 py-1.5 rounded-xl text-[11px] font-black transition-all cursor-pointer active:scale-95 shadow-sm ${
-                                  isFollowingBack
-                                    ? 'bg-neutral-900 text-neutral-400 hover:bg-red-500/20 hover:text-red-300 border border-white/10'
-                                    : 'bg-emerald-400 hover:bg-emerald-300 text-neutral-950 shadow-emerald-400/15'
-                                }`}
-                              >
-                                {isFollowingBack ? 'Seguindo' : 'Seguir de volta'}
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                                className="p-2 rounded-xl bg-neutral-900/80 hover:bg-emerald-400 hover:text-neutral-950 text-neutral-300 transition-all cursor-pointer"
-                                title="Ver perfil completo"
-                              >
-                                <ChevronRight className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                    <div className="divide-y divide-white/10">
+                      {followerProfiles.map((member) =>
+                        renderMemberRow(member, { isFollowingMeBadge: true, followBackStyle: true })
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
-
-              {/* RADAR HORIZONTAL DE MEMBROS RECOMENDADOS (DESLIZANTE E COMPACTO) */}
-              <div className="space-y-2.5 pt-1">
-                <div className="flex items-center justify-between px-1">
-                  <div className="flex items-center gap-1.5">
-                    <Flame className="w-4 h-4 text-amber-400" />
-                    <span className="text-xs font-black text-white">
-                      Membros em Destaque na Rede
-                    </span>
-                  </div>
-                  <span className="text-[10px] text-neutral-500">
-                    Deslize para ver mais →
-                  </span>
-                </div>
-
-                {popularMembers.length === 0 ? (
-                  <div className="p-6 rounded-3xl bg-neutral-950/70 border border-white/5 text-center text-neutral-500 text-xs">
-                    Nenhum perfil em destaque no momento.
-                  </div>
-                ) : (
-                  <div className="flex items-stretch gap-2.5 overflow-x-auto pb-2 pt-1 px-1 scrollbar-none snap-x snap-mandatory">
-                    {popularMembers.map((member) => {
-                      const cleanNick = (member.publicUsername || '').toLowerCase().replace(/^@/, '');
-                      const isAlreadyFollowing =
-                        followingList.includes(cleanNick) ||
-                        (member.userId && followingList.includes(member.userId.toLowerCase()));
-
-                      return (
-                        <div
-                          key={member.userId || member.publicUsername}
-                          className="w-[170px] shrink-0 snap-start relative overflow-hidden rounded-2xl bg-neutral-950 border border-white/10 hover:border-amber-400/40 p-3 transition-all duration-200 flex flex-col justify-between shadow-lg group"
-                        >
-                          {/* Mini banner de fundo */}
-                          {member.customBannerUrl && (
-                            <div
-                              className="absolute inset-0 opacity-20 bg-cover bg-center pointer-events-none"
-                              style={{ backgroundImage: `url(${member.customBannerUrl})` }}
-                            />
-                          )}
-
-                          <div
-                            onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                            className="cursor-pointer space-y-2 relative z-10"
-                          >
-                            <div className="flex items-center justify-between">
-                              <div className="w-10 h-10 rounded-full overflow-hidden bg-neutral-900 border-2 border-amber-400/40 group-hover:border-amber-400 shadow-md transition-colors">
-                                {member.customAvatarUrl ? (
-                                  <img
-                                    src={member.customAvatarUrl}
-                                    alt={member.publicUsername}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <div className="w-full h-full flex items-center justify-center text-xs font-black text-amber-400 bg-amber-400/10">
-                                    {(member.publicUsername || 'O').slice(0, 2).toUpperCase()}
-                                  </div>
-                                )}
-                              </div>
-
-                              {member.isDeveloperAdmin && (
-                                <span className="px-1.5 py-0.2 rounded-md bg-amber-400/20 border border-amber-400/40 text-amber-300 text-[8px] font-black uppercase tracking-wider">
-                                  DEV
-                                </span>
-                              )}
-                            </div>
-
-                            <div>
-                              <span className="text-xs font-black text-white group-hover:text-amber-300 truncate block transition-colors">
-                                {member.publicUsername}
-                              </span>
-                              <span className="text-[10px] text-neutral-400 truncate block">
-                                @{cleanNick}
-                              </span>
-                            </div>
-
-                            {member.honoraryTitle ? (
-                              <p className="text-[9px] text-amber-400/80 truncate font-medium">
-                                ✦ {member.honoraryTitle}
-                              </p>
-                            ) : (
-                              <p className="text-[9px] text-neutral-500 italic truncate">
-                                Membro ativo
-                              </p>
-                            )}
-                          </div>
-
-                          {/* Ações Rápidas no Rodapé do Card */}
-                          <div className="flex items-center gap-1.5 pt-2 mt-2 border-t border-white/5 relative z-10">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleFollowUser(member.userId || member.publicUsername)}
-                              className={`flex-1 py-1 rounded-xl text-[10px] font-black transition-all cursor-pointer active:scale-95 shadow-sm text-center ${
-                                isAlreadyFollowing
-                                  ? 'bg-neutral-900 text-neutral-400 hover:bg-red-500/20 hover:text-red-300 border border-white/10'
-                                  : 'bg-amber-400 hover:bg-amber-300 text-neutral-950 shadow-amber-400/15'
-                              }`}
-                            >
-                              {isAlreadyFollowing ? 'Seguindo' : 'Seguir'}
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleVisitUser(member.userId || member.publicUsername)}
-                              className="p-1 rounded-xl bg-neutral-900/80 hover:bg-amber-400 hover:text-neutral-950 text-neutral-300 transition-all cursor-pointer"
-                              title="Visitar Perfil"
-                            >
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  )
                 )}
               </div>
             </div>
@@ -2714,7 +2468,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
       {selectedFullReview && (
         <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 animate-in fade-in"
-          onClick={() => setSelectedFullReview(null)}
+          onClick={closeFullReview}
         >
           <div
             className="w-full max-w-xl max-h-[85vh] bg-[#0c0e15] border border-white/10 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95"
@@ -2767,7 +2521,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
 
                 <button
                   type="button"
-                  onClick={() => setSelectedFullReview(null)}
+                  onClick={closeFullReview}
                   className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-all cursor-pointer"
                 >
                   <X className="w-4 h-4" />
@@ -2854,7 +2608,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => setSelectedFullReview(null)}
+                onClick={closeFullReview}
                 className="px-4 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition-all cursor-pointer"
               >
                 Fechar
