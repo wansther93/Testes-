@@ -41,6 +41,7 @@ import { calculateUserAchievements, type Achievement } from '../../services/achi
 import { getAnimeWatchMetrics } from '../../services/mediaMetricsService';
 import { copyToClipboard } from '../../lib/clipboard';
 import { PROFILE_THEMES, ARCHETYPES, HONOR_PILLAR_LABELS } from './socialThemes';
+import { auth } from '../../lib/firebase';
 
 interface OtakuCardViewProps {
   profile: UserProfile | null;
@@ -84,8 +85,12 @@ export const OtakuCardView: React.FC<OtakuCardViewProps> = ({
   const archetype = ARCHETYPES[profile?.archetype || 'noble_heart'];
   const ArchetypeIcon = archetype.icon;
 
-  // Conquistas e Nível
-  const achievementsData = useMemo(() => calculateUserAchievements(animes), [animes]);
+  // Conquistas e Nível (sem herdar privilégios do visitante logado)
+  const achievementsData = useMemo(() => {
+    const targetEmail = isOwner && auth.currentUser?.emailVerified === true ? auth.currentUser?.email : null;
+    const targetIsAdmin = isOwner ? false : Boolean(profile?.isDeveloperAdmin);
+    return calculateUserAchievements(animes, targetEmail, targetIsAdmin);
+  }, [animes, isOwner, profile?.isDeveloperAdmin]);
   const achievements = useMemo(() => achievementsData.achievements || [], [achievementsData]);
   const unlockedBadges = useMemo(() => achievements.filter((a) => a.isUnlocked), [achievements]);
   

@@ -65,10 +65,10 @@ export const EditProfileModal: React.FC<EditProfileModalProps> = ({
     }
   }, [isOpen, profile]);
 
-  // Verificação de Desenvolvedor / Administrador exclusivo da conta oficial
+  // Verificação de Desenvolvedor / Administrador exclusivo do e-mail oficial autenticado
   const isDeveloper = useMemo(() => {
-    return Boolean(profile?.isDeveloperAdmin) || isDeveloperEmail(auth.currentUser?.email);
-  }, [profile?.isDeveloperAdmin]);
+    return isDeveloperEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true;
+  }, [isOpen, profile?.userId]);
 
   // Lista de títulos desbloqueados com base no progresso real de animes
   const { unlockedTitles, lockedTitles } = React.useMemo(() => {

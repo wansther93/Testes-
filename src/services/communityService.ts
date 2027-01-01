@@ -6,6 +6,7 @@
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   getDocs,
   query,
@@ -14,6 +15,7 @@ import {
   limit,
   Timestamp,
   deleteDoc,
+  writeBatch,
   runTransaction,
 } from 'firebase/firestore';
 import { db, auth } from '../lib/firebase';
@@ -257,6 +259,110 @@ export async function deleteCommunityReview(reviewId: string, _userId?: string):
   }
 
   return true;
+}
+
+/**
+ * Remove TODAS as resenhas publicadas por um usuário (usado na exclusão definitiva da conta).
+ */
+export async function deleteAllUserReviews(userId: string): Promise<number> {
+  const cleanUid = (userId || '').trim();
+  if (!cleanUid || !db || !auth.currentUser) return 0;
+
+  let deletedCount = 0;
+  try {
+    const reviewsCol = collection(db, 'anime_reviews');
+    const q = query(reviewsCol, where('userId', '==', cleanUid), limit(200));
+    const snapshot = await getDocs(q);
+    if (!snapshot.empty) {
+      const docs = snapshot.docs;
+      for (let i = 0; i < docs.length; i += 400) {
+        const batch = writeBatch(db);
+        const chunk = docs.slice(i, i + 400);
+        chunk.forEach((docSnap) => batch.delete(docSnap.ref));
+        await batch.commit();
+        deletedCount += chunk.length;
+      }
+    }
+  } catch (err) {
+    console.warn('Erro ao apagar resenhas do usuário no Firestore:', err);
+  }
+
+  try {
+    const cached = getLocalReviews();
+    const filtered = cached.filter((r) => r.userId !== cleanUid);
+    localStorage.setItem(LOCAL_REVIEWS_KEY, JSON.stringify(filtered));
+  } catch {
+    // Ignora erro de cache local
+  }
+
+  return deletedCount;
+}
+
+const authorProfileExistsCache = new Map<string, boolean>();
+
+/**
+ * Filtra resenhas do WAnime cuja conta de autor já foi excluída (não existe em user_profiles).
+ * Nunca oculta resenhas em caso de falha de rede/offline.
+ * Quando visualizado pelo administrador mestre verificado, também remove os documentos órfãos do Firestore.
+ */
+export async function filterAndPruneOrphanReviews(
+  reviews: CommunityReview[],
+  isAdminViewer = false
+): Promise<CommunityReview[]> {
+  if (!db || !Array.isArray(reviews) || reviews.length === 0) return reviews;
+
+  const wanimeUserIds = Array.from(
+    new Set(
+      reviews
+        .filter((r) => r.source === 'wanime' && typeof r.userId === 'string' && r.userId.trim().length > 0)
+        .map((r) => r.userId.trim())
+    )
+  );
+
+  await Promise.allSettled(
+    wanimeUserIds.map(async (uid) => {
+      if (authorProfileExistsCache.has(uid)) return;
+      try {
+        const snap = await getDoc(doc(db, 'user_profiles', uid));
+        authorProfileExistsCache.set(uid, snap.exists());
+      } catch {
+        // Offline / erro transitório: não marca como inexistente
+      }
+    })
+  );
+
+  const orphanIds: string[] = [];
+  const filtered = reviews.filter((r) => {
+    if (r.source !== 'wanime') return true;
+    const uid = (r.userId || '').trim();
+    if (!uid) return false;
+    if (authorProfileExistsCache.get(uid) === false) {
+      orphanIds.push(r.id);
+      return false;
+    }
+    return true;
+  });
+
+  if (orphanIds.length > 0) {
+    try {
+      const orphanSet = new Set(orphanIds);
+      const cached = getLocalReviews();
+      localStorage.setItem(
+        LOCAL_REVIEWS_KEY,
+        JSON.stringify(cached.filter((r) => !orphanSet.has(r.id)))
+      );
+    } catch {
+      // Ignora erro de cache local
+    }
+
+    if (isAdminViewer && auth.currentUser) {
+      await Promise.allSettled(
+        orphanIds.map((rid) => deleteDoc(doc(db, 'anime_reviews', rid)))
+      );
+    }
+  }
+
+  return filtered;
 }
 
 /**

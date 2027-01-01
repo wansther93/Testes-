@@ -42,6 +42,8 @@ import {
   unfollowUser,
   getFollowedUsers,
   getFollowedUserProfiles,
+  resolveValidFollowedProfiles,
+  pruneFollowingList,
   getFollowerProfiles,
   searchUserProfilesByQuery,
   getUserProfileByUsername,
@@ -58,6 +60,7 @@ import { BadgesShowcaseModal } from './BadgesShowcaseModal';
 import { WriteReviewModal } from './WriteReviewModal';
 import { CollectionVersusModal } from '../social/CollectionVersusModal';
 import { CollectionAnimeModal } from './CollectionAnimeModal';
+import { StatsView } from '../StatsView';
 import { prefetchUserCollectionMetadata } from '../../services/animeMetadataService';
 import {
   type CommunityReview,
@@ -137,6 +140,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   const [isTogglingFollow, setIsTogglingFollow] = useState(false);
   const [followError, setFollowError] = useState<string | null>(null);
   const syncedCloudFollowUidRef = useRef<string | null>(null);
+  const prunedFollowKeyRef = useRef<string>('');
   const [followedProfiles, setFollowedProfiles] = useState<UserProfile[]>([]);
   const [isLoadingFollowed, setIsLoadingFollowed] = useState(false);
   const [followerProfiles, setFollowerProfiles] = useState<UserProfile[]>([]);
@@ -151,6 +155,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   const [isEditProfileOpen, setIsEditProfileOpen] = useState(false);
   const [isEditTop5Open, setIsEditTop5Open] = useState(false);
   const [isBadgesModalOpen, setIsBadgesModalOpen] = useState(false);
+  const [isFriendStatsOpen, setIsFriendStatsOpen] = useState(false);
   const [isWriteReviewOpen, setIsWriteReviewOpen] = useState(false);
   const [isVersusModalOpen, setIsVersusModalOpen] = useState(false);
   const [isShareMenuOpen, setIsShareMenuOpen] = useState(false);
@@ -464,7 +469,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
   // Filtro por nome na aba Coleção
   const [collectionSearch, setCollectionSearch] = useState('');
 
-  // Carrega lista de perfis seguidos
+  // Carrega lista de perfis seguidos e remove automaticamente contas confirmadas como excluídas
   const loadFollowedProfiles = useCallback(async () => {
     if (!followingList || followingList.length === 0) {
       setFollowedProfiles([]);
@@ -472,14 +477,47 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     }
     setIsLoadingFollowed(true);
     try {
-      const data = await getFollowedUserProfiles(followingList);
-      setFollowedProfiles(data);
+      const { profiles, validIdentifiers, removedIdentifiers } = await resolveValidFollowedProfiles(followingList);
+      setFollowedProfiles(profiles);
+      const activeUid = auth.currentUser?.uid || currentUserId;
+      if (isOwner && activeUid && removedIdentifiers.length > 0) {
+        setFollowingList(validIdentifiers);
+        await pruneFollowingList(activeUid, validIdentifiers);
+      }
     } catch (e) {
       console.warn('Erro ao carregar perfis seguidos:', e);
     } finally {
       setIsLoadingFollowed(false);
     }
-  }, [followingList]);
+  }, [followingList, isOwner, currentUserId]);
+
+  // Ao abrir o próprio perfil, limpa automaticamente contas excluídas da contagem de "Seguindo"
+  useEffect(() => {
+    const activeUid = auth.currentUser?.uid || currentUserId;
+    if (!isOwner || !activeUid || followingList.length === 0) return;
+    const key = `${activeUid}|${followingList.join(',')}`;
+    if (prunedFollowKeyRef.current === key) return;
+    prunedFollowKeyRef.current = key;
+
+    let cancelled = false;
+    resolveValidFollowedProfiles(followingList)
+      .then(async ({ profiles, validIdentifiers, removedIdentifiers }) => {
+        if (cancelled) return;
+        setFollowedProfiles(profiles);
+        if (removedIdentifiers.length > 0) {
+          prunedFollowKeyRef.current = `${activeUid}|${validIdentifiers.join(',')}`;
+          setFollowingList(validIdentifiers);
+          await pruneFollowingList(activeUid, validIdentifiers);
+        }
+      })
+      .catch((e) => {
+        console.warn('Aviso ao sincronizar lista de seguidos:', e);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner, currentUserId, followingList]);
 
   // Carrega lista de seguidores
   const loadFollowerProfilesList = useCallback(async () => {
@@ -607,11 +645,12 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
     }
   }, [bioSizeTier, displayedBio]);
 
-  // Verificação de Desenvolvedor / Admin via flag protegida do perfil ou sessão autenticada do titular
+  // Verificação estrita de Desenvolvedor / Admin (exclusivamente e-mail verificado lanskyy93@gmail.com)
   const isDevAdmin = useMemo(() => {
-    if (currentDisplayedProfile?.isDeveloperAdmin) return true;
-    if (effectiveIsOwner && isDeveloperEmail(auth.currentUser?.email)) return true;
-    return false;
+    if (effectiveIsOwner) {
+      return isDeveloperEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true;
+    }
+    return Boolean(currentDisplayedProfile?.isDeveloperAdmin);
   }, [currentDisplayedProfile?.isDeveloperAdmin, effectiveIsOwner]);
 
   // Abertura unificada do modal de edição
@@ -640,6 +679,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
 
   const closeVisitedProfileState = useCallback(() => {
     const targetScrollY = visitReturnScrollYRef.current;
+    setIsFriendStatsOpen(false);
     setVisitedProfile(null);
     setVisitedAnimes([]);
     setVisitedError(null);
@@ -663,6 +703,10 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
 
   // Camadas registradas na pilha global de "Voltar" (ordem: perfil visitado -> resenha completa -> confirmar exclusão)
   useBackLayer(Boolean(visitedProfile), closeVisitedProfileState);
+  useBackLayer(isFriendStatsOpen, () => {
+    setIsFriendStatsOpen(false);
+    scrollToTop();
+  });
   useBackLayer(Boolean(selectedFullReview), closeFullReview);
   useBackLayer(Boolean(reviewToDelete), () => {
     setDeleteReviewError(null);
@@ -924,9 +968,13 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
 
   // 3. Conquistas & Insígnias (Estritamente 5 slots, SEM preenchimento automático)
   const { allAchievements, slotBadges } = useMemo(() => {
-    const ownerEmail = effectiveIsOwner ? auth.currentUser?.email : null;
-    const isTargetAdmin = Boolean(currentDisplayedProfile?.isDeveloperAdmin);
-    const result = calculateUserAchievements(currentDisplayedAnimes, ownerEmail, isTargetAdmin);
+    const ownerVerifiedEmail = effectiveIsOwner && auth.currentUser?.emailVerified === true
+      ? auth.currentUser?.email
+      : null;
+    const isTargetAdmin = effectiveIsOwner
+      ? isDeveloperEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true
+      : Boolean(currentDisplayedProfile?.isDeveloperAdmin);
+    const result = calculateUserAchievements(currentDisplayedAnimes, ownerVerifiedEmail, isTargetAdmin);
     const calculated = result.achievements;
     const featured = currentDisplayedProfile?.featuredBadges || [];
 
@@ -942,7 +990,11 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
       allAchievements: calculated,
       slotBadges: slots,
     };
-  }, [currentDisplayedAnimes, currentDisplayedProfile]);
+  }, [currentDisplayedAnimes, currentDisplayedProfile, effectiveIsOwner]);
+
+  useEffect(() => {
+    setIsFriendStatsOpen(false);
+  }, [currentDisplayedProfile?.userId]);
 
   // 4. Resenhas Filtradas
   const myReviews = useMemo(() => {
@@ -1143,6 +1195,24 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
       </div>
     );
   };
+
+  const displayedNickLabel = `@${(currentDisplayedProfile?.publicUsername || 'Otaku').replace(/^@/, '')}`;
+
+  if (isFriendStatsOpen && !effectiveIsOwner && currentDisplayedProfile) {
+    return (
+      <div className="w-full max-w-4xl mx-auto px-3 sm:px-4 pt-3 pb-24 animate-in fade-in duration-150">
+        <StatsView
+          animes={currentDisplayedAnimes}
+          ownerLabel={displayedNickLabel}
+          backLabel={`Voltar para ${displayedNickLabel}`}
+          onBackToProfile={() => {
+            setIsFriendStatsOpen(false);
+            scrollToTop();
+          }}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-4xl mx-auto pb-24 animate-in fade-in duration-200 -mx-1 sm:mx-auto">
@@ -1441,11 +1511,18 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
             </span>
           </div>
 
-          {onOpenStatsDetail && (
+          {(effectiveIsOwner ? Boolean(onOpenStatsDetail) : true) && (
             <button
               type="button"
               id="btn-open-full-stats"
-              onClick={onOpenStatsDetail}
+              onClick={() => {
+                if (effectiveIsOwner) {
+                  onOpenStatsDetail?.();
+                } else {
+                  setIsFriendStatsOpen(true);
+                  scrollToTop();
+                }
+              }}
               className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-400 hover:text-amber-300 transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>Estatísticas</span>
@@ -1477,7 +1554,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                     key={`slot-badge-${slotIndex}-${badge.id}`}
                     type="button"
                     onClick={() => setIsBadgesModalOpen(true)}
-                    title={`${badge.title} - Gerenciar insígnias`}
+                    title={effectiveIsOwner ? `${badge.title} - Gerenciar insígnias` : badge.title}
                     className="flex flex-col items-center justify-center cursor-pointer transition-transform hover:scale-105 active:scale-95"
                   >
                     <HexBadge
@@ -1504,11 +1581,11 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
                   disabled={!effectiveIsOwner}
                   title={effectiveIsOwner ? 'Adicionar insígnia' : 'Vazio'}
                   className={`flex flex-col items-center gap-1 py-1 transition-opacity ${
-                    effectiveIsOwner ? 'cursor-pointer hover:opacity-100 opacity-75' : 'cursor-default opacity-30'
+                    effectiveIsOwner ? 'cursor-pointer hover:opacity-100 opacity-75' : 'cursor-default opacity-25'
                   }`}
                 >
                   <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-full border border-dashed border-white/25 flex items-center justify-center text-neutral-400">
-                    <Plus className="w-4 h-4" />
+                    {effectiveIsOwner && <Plus className="w-4 h-4" />}
                   </div>
                   <span className="text-[10px] text-neutral-500">
                     {effectiveIsOwner ? 'Slot' : '—'}
@@ -2632,6 +2709,7 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
         allAchievements={allAchievements}
         currentEquippedIds={currentDisplayedProfile?.featuredBadges || []}
         isEditable={effectiveIsOwner}
+        ownerLabel={!effectiveIsOwner ? displayedNickLabel : undefined}
         onSaveEquipped={
           effectiveIsOwner && onUpdateProfile
             ? async (equippedIds) => {

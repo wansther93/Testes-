@@ -25,9 +25,17 @@ interface StatsViewProps {
   animes: Anime[];
   onOpenSocialCard?: (cardType?: 'top5' | 'stats' | 'achievements') => void;
   onBackToProfile?: () => void;
+  ownerLabel?: string;
+  backLabel?: string;
 }
 
-export const StatsView: React.FC<StatsViewProps> = ({ animes, onOpenSocialCard, onBackToProfile }) => {
+export const StatsView: React.FC<StatsViewProps> = ({
+  animes,
+  onOpenSocialCard,
+  onBackToProfile,
+  ownerLabel,
+  backLabel,
+}) => {
   const stats = useMemo(() => calculateViewingStats(animes), [animes]);
 
   // Status breakdown
@@ -83,7 +91,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ animes, onOpenSocialCard, 
             className="inline-flex items-center gap-1.5 text-xs text-slate-300 hover:text-amber-300 bg-black/60 hover:bg-neutral-900 border border-white/10 px-3 py-1.5 rounded-xl transition-all cursor-pointer group active:scale-95 shadow-sm"
           >
             <ArrowLeft className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5 text-amber-400" />
-            <span className="font-semibold">Voltar ao Perfil</span>
+            <span className="font-semibold">{backLabel || 'Voltar ao Perfil'}</span>
           </button>
         </div>
       )}
@@ -92,7 +100,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ animes, onOpenSocialCard, 
       <div className="w-full relative py-1 flex flex-col items-center justify-center text-center">
         <h2 className="text-sm sm:text-base font-black text-white tracking-tight flex items-center justify-center gap-1.5">
           <BarChart3 className="w-4 h-4 text-purple-400 inline-block" />
-          <span>Estatísticas & Métricas</span>
+          <span>{ownerLabel ? `Estatísticas de ${ownerLabel}` : 'Estatísticas & Métricas'}</span>
         </h2>
         <p className="text-[11px] text-slate-400 font-medium mt-0.5">
           {animes.length} animes • {stats.days}d {stats.hours}h assistidos

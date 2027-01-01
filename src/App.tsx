@@ -46,7 +46,7 @@ import { NewsView } from './components/NewsView';
 import { ScheduleView } from './components/ScheduleView';
 import { StatsView } from './components/StatsView';
 import { OtakuProfileView } from './components/profile/OtakuProfileView';
-import { getRecentReviews, type CommunityReview } from './services/communityService';
+import { getRecentReviews, deleteAllUserReviews, filterAndPruneOrphanReviews, type CommunityReview } from './services/communityService';
 import { ImageAnimeSearchModal } from './components/ImageAnimeSearchModal';
 import { SocialCardGeneratorModal, type CardType } from './components/SocialCardGeneratorModal';
 import { calculateOtakuLevel } from './services/xpService';
@@ -121,10 +121,17 @@ export default function App() {
   const [communityReviews, setCommunityReviews] = useState<CommunityReview[]>([]);
 
   useEffect(() => {
-    getRecentReviews().then((revs) => {
-      setCommunityReviews(revs);
+    let active = true;
+    const isAdminViewer = isDeveloperEmail(user?.email) && user?.emailVerified === true;
+    getRecentReviews().then(async (revs) => {
+      if (!active) return;
+      const cleanRevs = await filterAndPruneOrphanReviews(revs, isAdminViewer);
+      if (active) setCommunityReviews(cleanRevs);
     }).catch(console.error);
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [user?.uid, user?.email, user?.emailVerified]);
 
   const handleLogout = async () => {
     await logout();
@@ -499,17 +506,22 @@ export default function App() {
 
   const handleDeleteAccount = async () => {
     if (!user) return;
+    const uid = user.uid;
     try {
       // 1. Apaga todos os animes do usuário no Firestore
-      await deleteAllUserAnimes(user.uid);
-      // 2. Apaga o perfil do usuário no Firestore e limpa localStorage
-      await deleteUserProfile(user.uid);
-      // 3. Limpa estados locais
+      await deleteAllUserAnimes(uid);
+      // 2. Apaga todas as resenhas publicadas pelo usuário no Firestore e cache local
+      await deleteAllUserReviews(uid);
+      // 3. Apaga o perfil do usuário, reserva de @nick e caches locais
+      await deleteUserProfile(uid);
+      // 4. Limpa estados locais
       setAnimes([]);
+      setCommunityReviews((prev) => prev.filter((r) => r.userId !== uid));
+      setCurrentUserProfile(null);
       setDetailAnime(null);
       setEditingAnime(null);
       setCustomAvatarUrl('');
-      // 4. Desconectar conta
+      // 5. Desconectar conta
       await logout();
     } catch (err) {
       console.error('Erro ao excluir conta:', err);
@@ -534,7 +546,7 @@ export default function App() {
     getUserProfile(user.uid).then(async (profile) => {
       if (!isMounted) return;
       const userEmail = (user.email || '').trim().toLowerCase();
-      const isDev = isDeveloperEmail(userEmail);
+      const isDev = user.emailVerified === true && isDeveloperEmail(userEmail);
 
       if (profile) {
         let needsUpdate = false;
@@ -590,7 +602,7 @@ export default function App() {
   const handleSaveAvatar = async (newUrl: string) => {
     if (!user) return;
     setCustomAvatarUrl(newUrl);
-    const isDev = isDeveloperEmail(user.email);
+    const isDev = user.emailVerified === true && isDeveloperEmail(user.email);
     const updated = await saveUserProfile(user.uid, {
       customAvatarUrl: newUrl,
       isDeveloperAdmin: Boolean(isDev),
@@ -789,8 +801,9 @@ export default function App() {
 
   // Achievements calculations for unified badges
   const achievementsResult = useMemo(() => {
-    return calculateUserAchievements(animes, user?.email);
-  }, [animes, user?.email]);
+    const verifiedEmail = user?.emailVerified === true ? user.email : null;
+    return calculateUserAchievements(animes, verifiedEmail, false);
+  }, [animes, user?.email, user?.emailVerified]);
   const unlockedAchievementsCount = achievementsResult.totalUnlocked;
   const totalAchievementsCount = achievementsResult.totalAchievements;
 

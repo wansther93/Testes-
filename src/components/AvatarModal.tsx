@@ -87,10 +87,10 @@ export const AvatarModal: React.FC<AvatarModalProps> = ({
   const [confirmText, setConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
 
-  // Verificação de Desenvolvedor e Bloqueio de 30 dias exclusivo da conta oficial
+  // Verificação de Desenvolvedor e Bloqueio de 30 dias exclusivo do e-mail oficial autenticado
   const isDeveloper = useMemo(() => {
-    return Boolean(userProfile?.isDeveloperAdmin) || isDeveloperEmail(user?.email);
-  }, [user?.email, userProfile?.isDeveloperAdmin]);
+    return isDeveloperEmail(user?.email) && user?.emailVerified === true;
+  }, [user?.email, user?.emailVerified]);
 
   const { isCooldownActive, nextAllowedDate, daysRemaining } = useMemo(() => {
     if (isDeveloper || !userProfile?.usernameLastChangedAt) {
@@ -107,8 +107,8 @@ export const AvatarModal: React.FC<AvatarModalProps> = ({
 
   // Conquistas desbloqueadas do usuário
   const userAchievements = useMemo(() => {
-    return calculateUserAchievements(animes || []);
-  }, [animes]);
+    return calculateUserAchievements(animes || [], user?.email);
+  }, [animes, user?.email]);
 
   useEffect(() => {
     if (isOpen) {

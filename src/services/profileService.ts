@@ -243,7 +243,10 @@ export const getUserProfile = async (userId: string): Promise<UserProfile | null
 
     const isOwnerSession = auth.currentUser?.uid === userId;
     const ownerEmail = isOwnerSession ? (auth.currentUser?.email || '').trim().toLowerCase() : '';
-    const isDev = isOwnerSession ? isDeveloperEmail(ownerEmail) : Boolean(cloned.isDeveloperAdmin);
+    const isOwnerEmailVerified = isOwnerSession && auth.currentUser?.emailVerified === true;
+    const isDev = isOwnerSession
+      ? isDeveloperEmail(ownerEmail) && isOwnerEmailVerified
+      : Boolean(cloned.isDeveloperAdmin);
 
     if (isOwnerSession) {
       if (isDev && !cloned.isDeveloperAdmin) {
@@ -515,10 +518,11 @@ export const saveUserProfile = async (
   profileData: Partial<UserProfile>
 ): Promise<UserProfile> => {
   const existing = await getUserProfile(userId);
-  const userEmail = (profileData.email || auth.currentUser?.email || existing?.email || '').trim().toLowerCase();
+  const isOwnerSession = auth.currentUser?.uid === userId;
+  const userEmail = isOwnerSession ? (auth.currentUser?.email || '').trim().toLowerCase() : '';
   
-  // Verificação estrita de privilégios administrativos
-  const isDevAdmin = isDeveloperEmail(userEmail);
+  // Verificação estrita de privilégios administrativos (apenas sessão autenticada com e-mail verificado)
+  const isDevAdmin = isOwnerSession && auth.currentUser?.emailVerified === true && isDeveloperEmail(userEmail);
 
   // Sincroniza permissões no banco de dados se for administrador mestre
   if (isDevAdmin) {
@@ -825,28 +829,132 @@ export const getCommunityPopularProfiles = async (currentUid?: string): Promise<
 };
 
 /**
- * Busca os perfis completos das pessoas que o usuário segue
+ * Verifica quais contas seguidas ainda existem no Firestore.
+ * Só marca uma conta como removida quando o servidor confirma que ela NÃO existe
+ * (nunca remove em falhas de rede/offline).
  */
-export const getFollowedUserProfiles = async (followingIdentifiers: string[]): Promise<UserProfile[]> => {
-  if (!followingIdentifiers || followingIdentifiers.length === 0) return [];
-  const results: UserProfile[] = [];
+export const resolveValidFollowedProfiles = async (
+  followingIdentifiers: string[]
+): Promise<{
+  profiles: UserProfile[];
+  validIdentifiers: string[];
+  removedIdentifiers: string[];
+}> => {
+  if (!followingIdentifiers || followingIdentifiers.length === 0) {
+    return { profiles: [], validIdentifiers: [], removedIdentifiers: [] };
+  }
 
-  for (const identifier of followingIdentifiers) {
+  const profiles: UserProfile[] = [];
+  const validIdentifiers: string[] = [];
+  const removedIdentifiers: string[] = [];
+  const seenUids = new Set<string>();
+
+  for (const rawId of followingIdentifiers) {
+    const identifier = String(rawId || '').trim().toLowerCase().replace(/^@/, '');
     if (!identifier) continue;
+
+    if (!db) {
+      validIdentifiers.push(identifier);
+      continue;
+    }
+
     try {
-      let prof = await getUserProfile(identifier);
-      if (!prof) {
-        prof = await getUserProfileByUsername(identifier);
+      let found: UserProfile | null = null;
+      let resolvedDefinitively = false;
+
+      // 1. Checa documento direto em user_profiles/{rawId}
+      const directSnap = await getDoc(doc(db, 'user_profiles', rawId.trim()));
+      if (directSnap.exists()) {
+        const data = directSnap.data() as UserProfile;
+        const cleanCopy: UserProfile = { ...data, userId: data.userId || directSnap.id };
+        delete cleanCopy.email;
+        found = cleanCopy;
+        resolvedDefinitively = true;
+      } else if (rawId.trim() !== identifier) {
+        const lowerSnap = await getDoc(doc(db, 'user_profiles', identifier));
+        if (lowerSnap.exists()) {
+          const data = lowerSnap.data() as UserProfile;
+          const cleanCopy: UserProfile = { ...data, userId: data.userId || lowerSnap.id };
+          delete cleanCopy.email;
+          found = cleanCopy;
+          resolvedDefinitively = true;
+        }
       }
-      if (prof && !results.some((r) => r.userId === prof?.userId || r.publicUsername === prof?.publicUsername)) {
-        results.push(prof);
+
+      // 2. Checa índice usernames/{cleanNick} -> user_profiles/{ownerId}
+      if (!found) {
+        const cleanNick = normalizeUsername(identifier);
+        if (cleanNick.length >= 2) {
+          const nickSnap = await getDoc(doc(db, 'usernames', cleanNick));
+          if (nickSnap.exists()) {
+            const ownerId = (nickSnap.data() as { userId?: string }).userId;
+            if (ownerId) {
+              const ownerSnap = await getDoc(doc(db, 'user_profiles', ownerId));
+              if (ownerSnap.exists()) {
+                const data = ownerSnap.data() as UserProfile;
+                const cleanCopy: UserProfile = { ...data, userId: data.userId || ownerSnap.id };
+                delete cleanCopy.email;
+                found = cleanCopy;
+              }
+            }
+            resolvedDefinitively = true;
+          } else {
+            // 3. Fallback indexado por publicUsernameLower
+            const fallbackSnap = await getDocs(
+              query(collection(db, 'user_profiles'), where('publicUsernameLower', '==', cleanNick), limit(1))
+            );
+            if (!fallbackSnap.empty) {
+              const docSnap = fallbackSnap.docs[0];
+              const data = docSnap.data() as UserProfile;
+              const cleanCopy: UserProfile = { ...data, userId: data.userId || docSnap.id };
+              delete cleanCopy.email;
+              found = cleanCopy;
+            }
+            resolvedDefinitively = true;
+          }
+        } else {
+          resolvedDefinitively = true;
+        }
+      }
+
+      if (found) {
+        validIdentifiers.push(identifier);
+        if (!seenUids.has(found.userId)) {
+          seenUids.add(found.userId);
+          profiles.push(found);
+        }
+      } else if (resolvedDefinitively) {
+        removedIdentifiers.push(identifier);
+      } else {
+        validIdentifiers.push(identifier);
       }
     } catch (e) {
-      console.warn(`Erro ao carregar perfil seguido [${identifier}]:`, e);
+      // Falha de rede/offline: mantém identificador para não remover amigos reais por engano
+      console.warn(`Aviso ao verificar perfil seguido [${identifier}]:`, e);
+      validIdentifiers.push(identifier);
     }
   }
 
-  return results;
+  return { profiles, validIdentifiers, removedIdentifiers };
+};
+
+/**
+ * Persiste uma lista de seguidos já limpa (sem contas excluídas)
+ */
+export const pruneFollowingList = async (
+  currentUserId: string,
+  validIdentifiers: string[]
+): Promise<void> => {
+  if (!currentUserId) return;
+  await persistFollowingList(currentUserId, validIdentifiers);
+};
+
+/**
+ * Busca os perfis completos das pessoas que o usuário segue
+ */
+export const getFollowedUserProfiles = async (followingIdentifiers: string[]): Promise<UserProfile[]> => {
+  const { profiles } = await resolveValidFollowedProfiles(followingIdentifiers);
+  return profiles;
 };
 
 /**
@@ -890,6 +998,7 @@ export const getFollowerProfiles = async (targetUserId: string, targetUsername?:
 export const deleteUserProfile = async (userId: string): Promise<void> => {
   const existing = await getUserProfile(userId).catch(() => null);
   localStorage.removeItem(`${LOCAL_STORAGE_KEY_PREFIX}${userId}`);
+  localStorage.removeItem(`${LOCAL_FOLLOWING_KEY_PREFIX}${userId}`);
   const path = `user_profiles/${userId}`;
   try {
     const batch = writeBatch(db);

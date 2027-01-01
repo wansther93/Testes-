@@ -22,9 +22,11 @@ import {
 import { toPng, toBlob } from 'html-to-image';
 import type { Anime } from '../types';
 import type { UserProfile } from '../services/profileService';
+import { isDeveloperEmail } from '../services/profileService';
 import { calculateUserAchievements } from '../services/achievementService';
 import { getAnimeWatchMetrics } from '../services/mediaMetricsService';
 import { BADGE_IMAGE_MAP, getBadgeImageUrl } from '../assets/achievementAssets';
+import { auth } from '../lib/firebase';
 
 export interface SocialCardGeneratorModalProps {
   isOpen: boolean;
@@ -128,10 +130,10 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
     };
   }, [isOpen]);
 
-  // Verificação de privilégios de Admin via flag protegida do perfil
+  // Verificação estrita de privilégios de Admin via e-mail verificado da sessão atual
   const isDevAdmin = useMemo(() => {
-    return Boolean(userProfile?.isDeveloperAdmin);
-  }, [userProfile?.isDeveloperAdmin]);
+    return isDeveloperEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true;
+  }, [userProfile?.userId]);
 
   // Estatísticas completas da jornada
   const stats = useMemo(() => {
@@ -241,7 +243,9 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
 
   // 5 Insígnias em Destaque (mesma lógica oficial da tela de perfil)
   const slotBadges = useMemo(() => {
-    const result = calculateUserAchievements(animes, userProfile?.email);
+    const ownerVerifiedEmail = auth.currentUser?.emailVerified === true ? auth.currentUser?.email : null;
+    const isTargetAdmin = isDeveloperEmail(auth.currentUser?.email) && auth.currentUser?.emailVerified === true;
+    const result = calculateUserAchievements(animes, ownerVerifiedEmail, isTargetAdmin);
     const calculated = result.achievements;
     const featured = userProfile?.featuredBadges || [];
 

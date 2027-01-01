@@ -1,6 +1,5 @@
 import type { Anime } from '../types';
 import { isDeveloperEmail } from './profileService';
-import { auth } from '../lib/firebase';
 import { getAnimeWatchMetrics } from './mediaMetricsService';
 
 export interface Achievement {
@@ -885,10 +884,12 @@ export function calculateUserAchievements(
   totalXpEarned: number;
   maxPossibleXp: number;
 } {
-  // Verificação estrita se o usuário atual ou alvo é o Administrador Mestre do sistema
-  const effectiveEmail = targetEmail || auth?.currentUser?.email;
+  // Verificação estrita: NUNCA faz fallback para o e-mail do visitante logado (auth.currentUser.email).
+  // Só libera conquistas de admin quando o próprio e-mail alvo é lanskyy93@gmail.com
+  // ou quando um visitante visualiza o perfil público verificado do admin (targetEmail === null).
   const isDevAdmin = Boolean(
-    targetIsDeveloperAdmin || (targetEmail ? isDeveloperEmail(targetEmail) : (effectiveEmail && isDeveloperEmail(effectiveEmail)))
+    (typeof targetEmail === 'string' && targetEmail.trim().length > 0 && isDeveloperEmail(targetEmail)) ||
+    (targetEmail === null && targetIsDeveloperAdmin === true)
   );
 
   // Cálculo preciso de episódios

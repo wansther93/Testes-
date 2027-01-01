@@ -10,6 +10,7 @@ interface BadgesShowcaseModalProps {
   allAchievements: Achievement[];
   currentEquippedIds: string[];
   isEditable?: boolean;
+  ownerLabel?: string;
   onSaveEquipped?: (equippedIds: string[]) => Promise<void>;
 }
 
@@ -35,6 +36,7 @@ export const BadgesShowcaseModal: React.FC<BadgesShowcaseModalProps> = ({
   allAchievements,
   currentEquippedIds,
   isEditable = false,
+  ownerLabel,
   onSaveEquipped,
 }) => {
   const [equippedIds, setEquippedIds] = useState<string[]>(() => {
@@ -99,9 +101,15 @@ export const BadgesShowcaseModal: React.FC<BadgesShowcaseModalProps> = ({
               <Award className="w-3.5 h-3.5" />
             </div>
             <div>
-              <h3 className="text-xs sm:text-sm font-black text-white leading-tight">Galeria de Insígnias & Conquistas</h3>
+              <h3 className="text-xs sm:text-sm font-black text-white leading-tight">
+                {!isEditable && ownerLabel
+                  ? `Insígnias de ${ownerLabel}`
+                  : 'Galeria de Insígnias & Conquistas'}
+              </h3>
               <p className="text-[10px] text-slate-400 leading-tight">
-                Desbloqueie e selecione até 5 insígnias para o perfil
+                {!isEditable && ownerLabel
+                  ? 'Conquistas desbloqueadas e progresso neste perfil'
+                  : 'Desbloqueie e selecione até 5 insígnias para o perfil'}
               </p>
             </div>
           </div>
@@ -200,7 +208,9 @@ export const BadgesShowcaseModal: React.FC<BadgesShowcaseModalProps> = ({
 
             {unlockedList.length === 0 ? (
               <p className="text-xs text-slate-500 py-4 text-center">
-                Nenhuma insígnia conquistada ainda. Continue assistindo e avaliando seus animes!
+                {!isEditable && ownerLabel
+                  ? `${ownerLabel} ainda não desbloqueou insígnias.`
+                  : 'Nenhuma insígnia conquistada ainda. Continue assistindo e avaliando seus animes!'}
               </p>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
@@ -396,7 +406,9 @@ export const BadgesShowcaseModal: React.FC<BadgesShowcaseModalProps> = ({
             {/* Barra de Progresso */}
             <div className="w-full space-y-1 text-left">
               <div className="flex items-center justify-between text-[10px]">
-                <span className="text-slate-400 font-medium">Seu Progresso:</span>
+                <span className="text-slate-400 font-medium">
+                  {!isEditable && ownerLabel ? `Progresso de ${ownerLabel}:` : 'Seu Progresso:'}
+                </span>
                 <span className={`font-black ${inspectingBadge.isUnlocked ? 'text-emerald-400' : 'text-amber-300'}`}>
                   {inspectingBadge.progressLabel || (inspectingBadge.isUnlocked ? '100% Concluído' : `${Math.round(inspectingBadge.progress)}%`)}
                 </span>
