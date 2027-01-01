@@ -15,7 +15,6 @@ import {
   BarChart2,
   Tv,
   BookOpen,
-  Sparkles,
   Share2,
   Loader2,
   CheckCircle2,
@@ -711,7 +710,7 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
                 </div>
 
                 {/* 5. 5 INSÍGNIAS EM DESTAQUE (ARTES PERSONALIZADAS OFICIAIS) */}
-                <div className="px-3 py-1 shrink-0">
+                <div className="px-3 pt-1 pb-4 shrink-0">
                   <div className="w-full bg-black/85 border border-white/10 rounded-2xl p-2 shadow-xl">
                     {/* Cabeçalho de Insígnias */}
                     <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -775,17 +774,6 @@ export const SocialCardGeneratorModal: React.FC<SocialCardGeneratorModalProps> =
                       })}
                     </div>
                   </div>
-                </div>
-
-                {/* 6. RODAPÉ INSTITUCIONAL (MARCA D'ÁGUA ELEGANTE) */}
-                <div className="px-3.5 py-2 border-t border-white/[0.06] bg-black flex items-center justify-between shrink-0 text-[8.5px] text-slate-400">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-300">
-                    <Sparkles className="w-2.5 h-2.5 text-amber-400" />
-                    <span>WAnime List</span>
-                  </div>
-                  <span className="font-mono text-slate-500 text-[8px]">
-                    wanime-list.web.app
-                  </span>
                 </div>
               </div>
             </div>
