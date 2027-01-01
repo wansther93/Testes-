@@ -630,14 +630,20 @@ export default function App() {
     });
 
     try {
-      const isDev = isDeveloperEmail(user.email);
+      const isDev = user.emailVerified === true && isDeveloperEmail(user.email);
       const updated = await saveUserProfile(user.uid, {
         ...profileData,
         isDeveloperAdmin: Boolean(isDev),
       });
       setCurrentUserProfile(updated);
-    } catch (err) {
-      console.error('Erro ao salvar dados de perfil:', err);
+    } catch (err: any) {
+      const message = String(err?.message || '');
+      const isValidationError = /30 dias|já está em uso|exclusivo|caracteres/i.test(message);
+      if (isValidationError) {
+        console.warn('Validação ao salvar dados de perfil:', message);
+      } else {
+        console.error('Erro ao salvar dados de perfil:', err);
+      }
       // Reverte se necessário
       const restored = await getUserProfile(user.uid);
       if (restored) setCurrentUserProfile(restored);

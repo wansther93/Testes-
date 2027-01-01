@@ -56,6 +56,7 @@ import { HexBadge, type BadgeTone } from './HexBadge';
 import { Top5Podium } from './Top5Podium';
 import { EditTop5Modal } from './EditTop5Modal';
 import { EditProfileModal } from './EditProfileModal';
+import { AvatarFrameOverlay } from './AvatarFrameOverlay';
 import { BadgesShowcaseModal } from './BadgesShowcaseModal';
 import { WriteReviewModal } from './WriteReviewModal';
 import { CollectionVersusModal } from '../social/CollectionVersusModal';
@@ -1320,31 +1321,33 @@ export const OtakuProfileView: React.FC<OtakuProfileViewProps> = ({
               onClick={effectiveIsOwner ? handleOpenEdit : undefined}
               disabled={!effectiveIsOwner}
               title={effectiveIsOwner ? 'Editar perfil' : undefined}
-              className={`relative shrink-0 rounded-full p-[3px] bg-gradient-to-tr from-amber-400 via-yellow-500 to-amber-200 shadow-[0_0_24px_rgba(245,158,11,0.2)] ${
+              className={`relative shrink-0 ${
                 effectiveIsOwner ? 'cursor-pointer active:scale-95 transition-transform' : 'cursor-default'
               }`}
             >
-              <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden bg-black ring-2 ring-black">
-                {currentDisplayedProfile?.customAvatarUrl ? (
-                  <img
-                    src={currentDisplayedProfile.customAvatarUrl}
-                    alt={currentDisplayedProfile.publicUsername || 'Avatar'}
-                    referrerPolicy="no-referrer"
-                    onError={(e) => {
-                      (e.currentTarget as HTMLImageElement).style.display = 'none';
-                    }}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-slate-300 font-black text-2xl">
-                    {(currentDisplayedProfile?.publicUsername || 'O').slice(0, 2).toUpperCase()}
-                  </div>
-                )}
-              </div>
+              <AvatarFrameOverlay frameId={currentDisplayedProfile?.equippedFrameId}>
+                <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden bg-black ring-2 ring-black">
+                  {currentDisplayedProfile?.customAvatarUrl ? (
+                    <img
+                      src={currentDisplayedProfile.customAvatarUrl}
+                      alt={currentDisplayedProfile.publicUsername || 'Avatar'}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-300 font-black text-2xl">
+                      {(currentDisplayedProfile?.publicUsername || 'O').slice(0, 2).toUpperCase()}
+                    </div>
+                  )}
+                </div>
+              </AvatarFrameOverlay>
               {effectiveIsOwner && !currentDisplayedProfile?.customAvatarUrl && (
                 <span
                   aria-hidden="true"
-                  className="absolute -bottom-0.5 -right-0.5 w-6 h-6 rounded-full bg-amber-400 text-black flex items-center justify-center ring-2 ring-black shadow-md"
+                  className="absolute -bottom-0.5 -right-0.5 z-20 w-6 h-6 rounded-full bg-amber-400 text-black flex items-center justify-center ring-2 ring-black shadow-md"
                 >
                   <Camera className="w-3.5 h-3.5" strokeWidth={2.5} />
                 </span>

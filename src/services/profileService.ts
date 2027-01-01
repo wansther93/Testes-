@@ -37,6 +37,7 @@ export interface UserProfile {
   userId: string;
   customAvatarUrl?: string;
   customBannerUrl?: string;
+  equippedFrameId?: string; // ID da moldura equipada na foto de perfil
   isPublicList?: boolean;
   publicUsername?: string;
   publicUsernameLower?: string;
