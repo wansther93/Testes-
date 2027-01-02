@@ -3,9 +3,6 @@ import {
   getAuth, 
   GoogleAuthProvider, 
   signInWithPopup, 
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  updateProfile,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   type User
@@ -48,29 +45,6 @@ export const loginWithGoogle = async (): Promise<User | null> => {
 };
 
 export const signInWithGoogle = loginWithGoogle;
-
-export const loginWithEmail = async (email: string, pass: string): Promise<User | null> => {
-  try {
-    const result = await signInWithEmailAndPassword(auth, email.trim(), pass);
-    return result.user;
-  } catch (error) {
-    console.error('Erro ao fazer login com Email:', error);
-    throw error;
-  }
-};
-
-export const registerWithEmail = async (email: string, pass: string, name?: string): Promise<User | null> => {
-  try {
-    const result = await createUserWithEmailAndPassword(auth, email.trim(), pass);
-    if (name && result.user) {
-      await updateProfile(result.user, { displayName: name.trim() });
-    }
-    return result.user;
-  } catch (error) {
-    console.error('Erro ao cadastrar com Email:', error);
-    throw error;
-  }
-};
 
 export const logout = async (): Promise<void> => {
   try {
